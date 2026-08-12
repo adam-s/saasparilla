@@ -17,7 +17,7 @@
       "scope": "T2.1 migration; T2.3 scanner/importer as BullMQ jobs; T2.4 /events (TRANSPORT=direct until M6); T2.5 hooks; seed/fixtures",
       "gate": "ingest acceptance block in 06-verification.md passes on fixtures AND real data",
       "artifact": "gates/M2.txt",
-      "status": "failing"
+      "status": "passing"
     },
     "M3": {
       "scope": "full API (03-api.md) + cache + rate limit + swagger (LLM endpoints stubbed to LLM_UNAVAILABLE)",

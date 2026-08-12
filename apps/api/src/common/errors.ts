@@ -10,6 +10,7 @@ import {
   Logger,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
+import { MAX_BODY_BYTES } from "./limits.ts";
 
 export type ErrorCode =
   | "VALIDATION"
@@ -81,6 +82,24 @@ export class ApiErrorFilter implements ExceptionFilter {
       res
         .status(status)
         .json({ error: { code, message: Array.isArray(message) ? message.join("; ") : message } });
+      return;
+    }
+
+    // body-parser rejects oversize/malformed bodies before any controller runs
+    const parserError = exception as { type?: string; status?: number; message?: string };
+    if (parserError.type === "entity.too.large") {
+      res.status(HttpStatus.PAYLOAD_TOO_LARGE).json({
+        error: {
+          code: "PAYLOAD_TOO_LARGE",
+          message: `Body exceeds the ${MAX_BODY_BYTES / 1024} KB limit.`,
+        },
+      });
+      return;
+    }
+    if (parserError.type === "entity.parse.failed") {
+      res
+        .status(HttpStatus.BAD_REQUEST)
+        .json({ error: { code: "VALIDATION", message: "Body must be valid JSON." } });
       return;
     }
 

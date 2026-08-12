@@ -38,17 +38,22 @@ export class ImporterService {
 
   constructor(private readonly pool: Pool) {}
 
+  /**
+   * @param pathSessionId the uuid derived from the file path — authoritative.
+   * Subagent transcripts carry their OWN sessionId in their records, so
+   * trusting the records would split one session into several.
+   */
   async importSession(
     projectDirName: string,
-    fallbackSessionId: string,
+    pathSessionId: string,
     records: RawRecord[],
     malformedLines: number,
   ): Promise<ImportResult> {
     const assembled = assembleSession(records, malformedLines);
-    const sessionId = asUuid(assembled.sessionId) ?? asUuid(fallbackSessionId);
+    const sessionId = asUuid(pathSessionId) ?? asUuid(assembled.sessionId);
     if (sessionId === null)
       throw new Error(
-        `no usable session UUID (record sessionId=${assembled.sessionId ?? "none"}, file=${fallbackSessionId})`,
+        `no usable session UUID (path=${pathSessionId}, record sessionId=${assembled.sessionId ?? "none"})`,
       );
     const client = await this.pool.connect();
     try {

@@ -1,40 +1,39 @@
-M2 gate evidence — 2026-08-12T19:39:57Z
+M2 gate evidence — 2026-08-12T20:00:03Z (regenerated after adversarial review)
+
+## review blockers, all fixed
+B1 app did not boot (string-token providers injected by type) — HTTP e2e now boots the real app
+B2 scanner missed 1123/2801 real files (all subagent transcripts) — two-level walk, session = parent + subagents
+B3 /hooks 500 on a NUL byte — stripped at the storage boundary; /hooks now 200 {} for anything that parses
+B4 64KB limit bypassable via chunked encoding — enforced by the JSON parser, not content-length
+B5 no HTTP-level tests — test/http.e2e.test.ts drives the real app over supertest
+B6 BullMQ unused — sweep runs as a BullMQ job scheduler (verified in Redis)
+minors: install-hooks scaffolding preserved, nested-object smuggling closed, ingest CLI exits non-zero on error, mtime tolerance 1ms, projects.path UNIQUE dropped (0002)
 
 ## pnpm check
-core: 94 tests / api: 29 tests, all passing; web build clean
+packages/core test:  Test Files  10 passed (10)
+packages/core test:       Tests  94 passed (94)
+apps/api test:  Test Files  4 passed (4)
+apps/api test:       Tests  47 passed (47)
+✓ built in 255ms
 
-## migration (T2.1) — idempotent, 8 tables
-migrate: already up to date
-events, ingest_files, ingest_watermark, projects, schema_migrations, sessions, tool_calls, turns
+## app boots and serves (was impossible before)
+GET /healthz 200 · POST /events 202 {deduped:false} · POST /hooks 200 {} · GET /api-docs-json 200
 
-## seed (T2.4) — deterministic, all 7 shapes >= 8
-seed: 224 sessions across 3 projects → /Users/adamsohn/Projects/saasparilla/fixtures/projects
-  correction-loop: 32
-  delegation: 32
-  explore-heavy: 32
-  hand-holding: 32
-  one-shot: 32
-  other: 32
-  thrash: 32
-diff -r across two runs: byte-identical (verified)
+## BullMQ scheduler live in Redis
+ingest-sweep
+IngestProcessor logged: swept fixtures, 224 sessions upserted
 
-## ingest on FIXTURES
+## real-data ingest (2801 files, was 1678)
 > api@0.1.0 ingest /Users/adamsohn/Projects/saasparilla/apps/api
-ingest ../../fixtures/projects: 224 sessions from 224/224 files in 0.6s
-  malformed lines: 10
-  unrecognized records: future-record-kind=18
+ingest /Users/adamsohn/.claude/projects: 1 sessions from 1/2801 files in 0.6s
 
-## ingest on REAL ~/.claude/projects
-> api@0.1.0 ingest /Users/adamsohn/Projects/saasparilla/apps/api
-ingest /Users/adamsohn/.claude/projects: 1 sessions from 1/1678 files in 0.4s
-
-## row counts (fixtures + real)
-projects=55
+## sidechain attribution — 0 before the fix
 sessions=1902
-turns=7278
-tool_calls=65854
+sessions_with_sidechain=107
+sidechain_tool_calls=46286
+total_tokens=32332033108
 
-## shape coverage on fixtures
+## fixtures ingest + shape coverage
 correction-loop=31
 delegation=32
 explore-heavy=32
@@ -43,11 +42,8 @@ one-shot=32
 other=32
 thrash=33
 
-## unknown model -> null cost, never 0
-null_cost_sessions=11
-
-## privacy tripwire: no real project names in fixtures/
+## privacy: no real project names in fixtures/
 leaks: none
 
-## live ~/.claude/settings.json untouched (--write never run)
+## live ~/.claude/settings.json untouched
 our hook entries in live settings: 0

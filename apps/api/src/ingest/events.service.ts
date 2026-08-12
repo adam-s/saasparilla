@@ -5,6 +5,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { Pool } from "pg";
 import { PG_POOL } from "../db.ts";
+import { stripNullBytes } from "../common/json-safe.ts";
 import { reduceHookPayload, type HookPayload } from "./hook-reduce.ts";
 
 export interface EventInput {
@@ -25,7 +26,12 @@ export class EventsService {
        values ($1, $2, $3::jsonb, $4::timestamptz)
        on conflict (insert_id) do nothing
        returning id`,
-      [event.insertId, event.type, JSON.stringify(event.payload), event.occurredAt],
+      [
+        stripNullBytes(event.insertId),
+        stripNullBytes(event.type),
+        JSON.stringify(stripNullBytes(event.payload)),
+        event.occurredAt,
+      ],
     );
     return result.rowCount === 0;
   }

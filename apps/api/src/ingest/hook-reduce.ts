@@ -7,6 +7,8 @@
 // transport-free: M6 ports it to Python for the Kafka scrubber, and a shared
 // JSON fixture asserts the two implementations agree.
 
+import { stripNullBytes } from "../common/json-safe.ts";
+
 export interface HookPayload {
   hook_event_name?: string;
   session_id?: string;
@@ -54,6 +56,18 @@ const KEEP_FIELDS = [
 const camel = (eventName: string): string =>
   eventName.charAt(0).toLowerCase() + eventName.slice(1);
 
+
+/**
+ * Allow-listing keys is not enough: a keep-listed key can carry an object,
+ * and that object's contents would be stored verbatim. Keep-listed values are
+ * coerced to scalars so no nested body can ride in on a structural field.
+ */
+function scalar(value: unknown): string | number | boolean | null {
+  if (typeof value === "string") return stripNullBytes(value).slice(0, 512);
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  return null; // objects and arrays are dropped, never serialized in
+}
+
 /**
  * Derives the idempotency key. Every hook type gets a key that is stable
  * under redelivery but distinct per real occurrence — delivery is
@@ -98,13 +112,13 @@ export function reduceHookPayload(raw: HookPayload): ReducedEvent | null {
 
   const payload: Record<string, unknown> = {};
   for (const field of KEEP_FIELDS) {
-    const value = raw[field];
-    if (value !== undefined && value !== null) payload[field] = value;
+    const value = scalar(raw[field]);
+    if (value !== null) payload[field] = value;
   }
   // transcript_path is a filesystem path to prompt content; keep only its
   // basename so the row cannot be used to locate or re-read the transcript.
   if (typeof raw.transcript_path === "string") {
-    const parts = raw.transcript_path.split("/");
+    const parts = stripNullBytes(raw.transcript_path).split("/");
     payload["transcript_file"] = parts[parts.length - 1];
   }
 

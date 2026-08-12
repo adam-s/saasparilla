@@ -1,7 +1,7 @@
 // pg Pool as a Nest provider. One pool per process; the query counter exists
 // so tests can assert cache hits (a second identical /query must not reach
 // Postgres) without mocking the driver.
-import { Global, Module, type OnModuleDestroy } from "@nestjs/common";
+import { Global, Inject, Module, type OnModuleDestroy } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Pool } from "pg";
 
@@ -37,7 +37,9 @@ export class PoolStats {
   exports: [PG_POOL, PoolStats],
 })
 export class DbModule implements OnModuleDestroy {
-  constructor(private readonly pool: Pool) {}
+  // the provider is registered under a string token, so the type alone
+  // cannot resolve it — without @Inject the whole app fails to boot
+  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
   async onModuleDestroy(): Promise<void> {
     await this.pool.end();
   }

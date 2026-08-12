@@ -2,31 +2,28 @@
 // intake). /hooks answers 200 {} for anything that parses as JSON — never a
 // 5xx for a weird-but-JSON payload — and its body must never contain fields
 // that could steer the Claude Code session that sent it.
-import { Body, Controller, HttpCode, Post, Req } from "@nestjs/common";
+import { Body, Controller, HttpCode, Logger, Post } from "@nestjs/common";
 import { ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
-import type { Request } from "express";
 import { ApiError } from "../common/errors.ts";
 import { EventsService } from "./events.service.ts";
 import type { HookPayload } from "./hook-reduce.ts";
-
-const MAX_BODY_BYTES = 64 * 1024;
 
 const ALLOWED_EVENT_FIELDS = new Set(["insertId", "type", "occurredAt", "payload"]);
 
 @ApiTags("ingest")
 @Controller()
 export class EventsController {
+  private readonly log = new Logger(EventsController.name);
+  /** 03-api.md: unrecognized hook bodies are counted, not rejected. */
+  static hooksUnrecognizedTotal = 0;
+
   constructor(private readonly events: EventsService) {}
 
   @Post("events")
   @HttpCode(202)
   @ApiOperation({ summary: "Generic event intake, idempotent on insertId" })
   @ApiResponse({ status: 202, description: '{ "deduped": boolean }' })
-  async postEvent(
-    @Body() body: Record<string, unknown>,
-    @Req() req: Request,
-  ): Promise<{ deduped: boolean }> {
-    this.assertSize(req);
+  async postEvent(@Body() body: Record<string, unknown>): Promise<{ deduped: boolean }> {
     if (typeof body !== "object" || body === null || Array.isArray(body))
       throw new ApiError("VALIDATION", "Body must be a JSON object.");
 
@@ -77,21 +74,18 @@ export class EventsController {
   @ApiOperation({ summary: "Claude Code hook intake (bodies stripped before storage)" })
   @ApiBody({ description: "Raw Claude Code hook JSON, any event type" })
   @ApiResponse({ status: 200, description: "Always {} — the response must not steer the session" })
-  async postHook(@Body() body: HookPayload, @Req() req: Request): Promise<Record<string, never>> {
-    this.assertSize(req);
-    if (typeof body !== "object" || body === null || Array.isArray(body))
-      throw new ApiError("VALIDATION", "Hook body must be a JSON object.");
-    // never 5xx on a weird-but-JSON payload: count it and answer 200 {}
-    await this.events.ingestHook(body);
+  async postHook(@Body() body: HookPayload): Promise<Record<string, never>> {
+    // 200 {} for ANYTHING that parsed as JSON — including arrays, unknown
+    // shapes, and bodies that fail to store. A hook response can steer the
+    // Claude Code session that sent it, so ours stays empty and never errors:
+    // every fact a hook carries is re-derivable from the next transcript scan.
+    try {
+      const result = await this.events.ingestHook(body);
+      if (!result.recognized) EventsController.hooksUnrecognizedTotal++;
+    } catch (e) {
+      EventsController.hooksUnrecognizedTotal++;
+      this.log.warn(`hook dropped: ${(e as Error).message}`);
+    }
     return {};
-  }
-
-  private assertSize(req: Request): void {
-    const declared = Number(req.headers["content-length"] ?? 0);
-    if (declared > MAX_BODY_BYTES)
-      throw new ApiError(
-        "PAYLOAD_TOO_LARGE",
-        `Body exceeds the ${MAX_BODY_BYTES / 1024} KB limit.`,
-      );
   }
 }

@@ -75,4 +75,27 @@ describe("install-hooks", () => {
     const original = { hooks: { Stop: [{ hooks: [{ type: "command", command: "beep" }] }] } };
     expect(removeHooks(structuredClone(original))).toEqual(original);
   });
+
+  it("uninstall preserves empty scaffolding it never created", () => {
+    const original = { hooks: { PreToolUse: [] } };
+    expect(removeHooks(structuredClone(original))).toEqual(original);
+  });
+
+  it("uninstall preserves a matcher whose other keys we never wrote", () => {
+    const original = { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [] }] } };
+    expect(removeHooks(structuredClone(original))).toEqual(original);
+  });
+
+  it("uninstall keeps a sibling matcher's other keys after removing ours", () => {
+    const original = {
+      hooks: {
+        PostToolUse: [
+          { matcher: "Bash", hooks: [{ type: "http", url: "http://localhost:3001/hooks" }] },
+        ],
+      },
+    };
+    const cleaned = removeHooks(structuredClone(original));
+    // the matcher survives because it carries a `matcher` key we did not add
+    expect(cleaned.hooks!["PostToolUse"]).toEqual([{ matcher: "Bash", hooks: [] }]);
+  });
 });

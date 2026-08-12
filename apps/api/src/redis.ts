@@ -1,7 +1,7 @@
 // ioredis as a Nest provider. Redis is the job spine (BullMQ) and the shared
 // query cache; a failure here must degrade, never break, so callers treat
 // every Redis op as best-effort.
-import { Global, Module, type OnModuleDestroy } from "@nestjs/common";
+import { Global, Inject, Module, type OnModuleDestroy } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import Redis from "ioredis";
 
@@ -24,7 +24,8 @@ export const REDIS = "REDIS";
   exports: [REDIS],
 })
 export class RedisModule implements OnModuleDestroy {
-  constructor(private readonly redis: Redis) {}
+  // string token ⇒ explicit @Inject (see DbModule)
+  constructor(@Inject(REDIS) private readonly redis: Redis) {}
   async onModuleDestroy(): Promise<void> {
     await this.redis.quit();
   }

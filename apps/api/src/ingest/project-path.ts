@@ -13,6 +13,10 @@ export interface ProjectIdentity {
 export function projectFromDirName(dirName: string): ProjectIdentity {
   const segments = dirName.split("-").filter((s) => s.length > 0);
   const path = segments.join(".");
+  // The dotted path is DISPLAY/rollup data, not an identity: the munge
+  // collapses dash runs, so `-a--b` and `-a-b` both dot to `a.b`. The munged
+  // dir (`id`) is the only unique key — migration 0002 drops the unique
+  // constraint that would otherwise abort the second project's import.
   return {
     id: dirName,
     path: path === "" ? dirName : path,

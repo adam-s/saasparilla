@@ -57,19 +57,24 @@ export function removeHooks(settings: Settings): Settings {
   if (settings.hooks === undefined) return { ...settings };
   const hooks: Record<string, HookMatcher[]> = {};
   for (const [event, matchers] of Object.entries(settings.hooks)) {
-    const kept = matchers
-      .map((m) => {
-        if (m.hooks === undefined) return m;
-        const inner = m.hooks.filter((h) => !isOurs(h));
-        return inner.length === m.hooks.length ? m : { ...m, hooks: inner };
-      })
-      // drop a matcher only if WE emptied it (it had hooks, now it has none)
-      .filter((m) => m.hooks === undefined || m.hooks.length > 0);
-    if (kept.length > 0) hooks[event] = kept;
+    const kept = matchers.filter((m) => {
+      if (m.hooks === undefined) return true; // not ours to judge
+      const inner = m.hooks.filter((h) => !isOurs(h));
+      if (inner.length === m.hooks.length) return true; // untouched
+      m.hooks = inner;
+      // drop the matcher only if WE emptied it AND it carries nothing else;
+      // pre-existing empty scaffolding we never added must survive intact
+      return inner.length > 0 || Object.keys(m).length > 1;
+    });
+    // an event key we emptied disappears; one that was already empty stays
+    if (kept.length > 0 || matchers.length === 0) hooks[event] = kept;
   }
   const next: Settings = { ...settings };
-  if (Object.keys(hooks).length === 0) delete next.hooks;
-  else next.hooks = hooks;
+  if (Object.keys(hooks).length > 0) next.hooks = hooks;
+  // nothing left: drop the key only if OUR entries are what emptied it —
+  // an already-empty `hooks: {}` we never wrote stays exactly as we found it
+  else if (Object.keys(settings.hooks).length > 0) delete next.hooks;
+  else next.hooks = {};
   return next;
 }
 

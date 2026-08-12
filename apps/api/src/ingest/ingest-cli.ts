@@ -26,6 +26,8 @@ async function main(): Promise<void> {
     if (unknown.length > 0)
       console.log(`  unrecognized records: ${unknown.map(([t, n]) => `${t}=${n}`).join(", ")}`);
     for (const e of r.errors) console.error(`  error: ${e}`);
+    // a sweep that hit per-file errors is not a successful sweep
+    if (r.errors.length > 0) process.exitCode = 1;
   } finally {
     await pool.end();
   }
