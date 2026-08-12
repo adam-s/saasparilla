@@ -29,7 +29,7 @@
       "scope": "web app (04-web-app.md) complete, LLM panels behind the feature flag",
       "gate": "web acceptance + ui-spec.mjs green on fixtures",
       "artifact": "gates/M4.txt",
-      "status": "failing"
+      "status": "passing"
     },
     "M5": {
       "scope": "observability: metrics, obs stack, obs-admin, verifier scripts, budgets, skills",

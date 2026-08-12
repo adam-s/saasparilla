@@ -68,16 +68,14 @@ elements more reliably when they can see the full structure."* Every new
 screen imitates an existing block's structure; no invented layouts. Pull a
 tree into context on demand with `shadcn docs <component>`.
 
-The skill is worth its install because it is **measured, not asserted** —
-its own PR reports baseline 3/3 agents hand-rolled bubbles/dividers/scroll
-containers, post-skill 2/2 composed the primitives (small n, Opus-class
-only, self-flagged). Its rules are the ones agents actually break:
-`className` is layout-only (never component colors), `Skeleton` not custom
+The skill's rules are the ones agents actually break: `className` is
+layout-only (never component colors), `Skeleton` not custom
 `animate-pulse`, `Badge` not a styled span, `Separator` not `<hr>`,
 `gap-*` not `space-y-*`, `size-10` not `w-10 h-10`, no manual `dark:`
-color overrides, no manual z-index. ⚠ One shipped defect: the skill's
-radius formula is stale (2025-era `calc(var(--radius) - 2px)`; current docs
-use the `* 0.8` multiplier scale) — correct it if an agent reasons from it.
+color overrides, no manual z-index. ⚠ Its radius formula is stale
+(2025-era `calc(var(--radius) - 2px)` vs the current `* 0.8` scale) —
+correct it if an agent reasons from it. CLI note: from the monorepo root,
+every `shadcn` command needs `-c apps/web`.
 
 ## Tokens — constrain with variables, not taste
 
@@ -158,14 +156,44 @@ Two deterministic additions, because **prompting is not the fix**:
   and asserts full Card composition, `Skeleton` over `animate-pulse`,
   `Badge` over styled spans, semantic tokens over `bg-green-500`.
 
-Why deterministic checks and not better instructions: DesignBench measured
-models using component-based design in **0.24% of React outputs** — they
-emit flat repeated markup regardless of what library is installed. The
-countermeasures with the best measured backing are a **verification loop**
-(Vibe Code Bench: self-testing during generation correlates with success at
-r = 0.72) and **explicit architectural context** (WebDesignIter: removing it
-costs −11.4 pts pass@1, more than removing code retrieval). IMPLEMENTATION.md
-is that context; these two gates are that loop.
+Why deterministic checks and not better instructions: models emit flat
+repeated markup regardless of what's installed (DesignBench: component-based
+design in 0.24% of React outputs); what measurably helps is a verification
+loop (Vibe Code Bench, r = 0.72) plus explicit architectural context
+(WebDesignIter, −11.4 pts without it). IMPLEMENTATION.md is that context;
+these gates are that loop. M4 sharpened the loop's own rule: **a check
+counts only once it has been seen red** — the first per-route check passed
+five dead panels, and its replacement's wait was vacuous until proven
+against a deliberately hung API.
+
+## Tripwires hit while building M4 (each cost a real debugging round)
+
+- **A gated TanStack query (`enabled: false`) reports "pending" forever.**
+  Whatever computes the gate (the metric catalog, a slot map) needs its own
+  error path — see `slotFailure()` in `apps/web/src/api/slots.ts`. Five
+  panels once spun eternally with the only error signal unrendered.
+- **jsdom has no layout.** TanStack Virtual windows zero rows there no
+  matter what you stub (initialRect, ResizeObserver, getBoundingClientRect
+  were all tried). Assert the windowing *switch* in RTL; assert row counts
+  and timing in ui-spec's real browser.
+- **React Compiler lint (`react-hooks` v7) enforces purity mechanically:**
+  no `Date.now()` in render, no setState directly in an effect body, no
+  ref reads during render. Clocks are state set by an interval (first tick
+  via `setTimeout(fn, 0)`); syncing state from the URL uses the
+  adjust-during-render pattern, not an effect.
+- **`core` builds to CJS.** The web app needs `optimizeDeps.include:
+  ["core"]` or dev-mode named imports fail; and web `typecheck` must be
+  `tsc -b` — the root tsconfig is references-only, so `tsc --noEmit`
+  checks nothing (6 real errors slipped past it once).
+- **Playwright's `**/api/**` route glob also matches Vite's `/src/api/*`
+  module URLs** in dev — intercept on `pathname.startsWith("/api/")`.
+- **Script budgets are measured on `vite preview`, never the dev server**
+  (598 ms dev vs 113 ms built for the same page). Preview shares the dev
+  proxy config; ui-spec refuses to measure a dev server.
+- **Radix uses roving tabindex** — a static `tabIndex === -1` scan calls
+  the range picker unreachable; verify keyboard access by actually
+  pressing Tab. Radix Select in jsdom needs the `hasPointerCapture` stub
+  (`src/test/setup.ts`).
 
 ## Decisions locked here
 

@@ -1,4 +1,4 @@
-M4 gate evidence — 2026-08-12 (draft; pass 2 verdict pending)
+M4 gate evidence — 2026-08-12 (two adversarial review passes)
 
 Gate: "web acceptance + ui-spec.mjs green on fixtures"
 
@@ -18,11 +18,11 @@ no metric id.
 packages/core: display formatters (01-domain.md §Display formats), shared
 so both web apps render a number identically.
 
-## verifiers
+## verifiers (at HEAD, after both review passes)
 
-- `pnpm check`: typecheck + lint + 130 api / 43 web / 113 core tests +
+- `pnpm check`: typecheck + lint + 132 api / 47 web / 113 core tests +
   web build + metric-id grep. Green.
-- `pnpm ui-spec` (production preview build + live API): 42/42.
+- `pnpm ui-spec` (production preview build + live API): 43/43.
 - `node scripts/metric-id-grep.mjs`: 12 catalog ids absent from the build.
 
 ## web acceptance (06-verification.md §Web)
@@ -66,3 +66,35 @@ M4-M10 script budget measured; per-route checks name the panels each
    computed styles; slot coverage enumerated from the web's SLOT map;
    the metric-id grep now exists; chart aria-label reported min 0 for
    every series; ingest freshness timed the tab, not the ingest.
+
+## review pass 2 — verdict "DO NOT FLIP"; both majors fixed, re-proven
+
+Pass 2 verified both pass-1 blockers genuinely fixed (leaf-only checked
+against ALL 127 tree nodes, 0 mismatches; hour-clipping totals
+byte-identical at day/week/month/null) and then broke two of the FIXES:
+
+- settle() waited for zero skeletons from domcontentloaded — trivially
+  true before React mounts, so the gate evidence claimed a check that
+  could not fail. Fixed (wait for shell mount + first skeleton, then
+  zero) and re-proven with the reviewer's exact probe: hung /api/query
+  now yields settle()=false with 32 skeletons observed.
+- The freshness line's second wrong implementation (newest-session age =
+  "stale" after five idle minutes). Now a real heartbeat: the scanner
+  stamps ingest_watermark.last_scan_at on every completed sweep
+  (migration 0003), GET /metadata/ingest serves it uncached, and the
+  footer reports time since ingest last confirmed the disk. Pinned by
+  4 RTL tests + 2 e2e tests — this line had shipped wrong twice with no
+  test on it.
+
+Minors folded in: chips role="img" not dead buttons; shapes-bar
+role="group" (img children are presentational); digest empty copy
+verbatim + its test re-tightened to the exact string; ?range= redirect
+preserves hash and normalizes invalid values; unread bucket_start_ms
+dropped; healthy routes fail on any panel-error; script-budget wait
+covers both skeleton kinds. Accepted with DECISIONS entries: hour
+clipping under-reports the heatmap total vs the KPI (~4%, tail dropped
+by design); leaf-only IN bounded by the 64 KB body cap; projects.path
+collisions dedupe to the first id (0 rows affected today).
+
+Final: pnpm check green; ui-spec 43/43 (production build, live API,
+1,905 real+fixture sessions).

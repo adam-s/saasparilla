@@ -939,4 +939,13 @@ so diffs are reviewable). Real personal transcripts are never committed —
       request); `WATERMARK_TTL_MS` through ConfigService, not bare
       `process.env` at module load; a stated + benched row-volume ceiling for
       `focus.time` (loads every tool call in range); `init.sh` asserts the
-      process on :3001 was built from HEAD.
+      process on :3001 was built from HEAD (bit M3 AND M4 — the rule alone
+      does not prevent it; make it code).
+- [ ] M4 perf/idiom debt: code-split the 1.08 MB web bundle when M5's
+      size-limit budget lands (Recharts is most of it); say "long calls are
+      clipped to their hour" on the focus heatmap (its total under-reports
+      the KPI by ~4% — accepted in DECISIONS, disclose it on screen);
+      leaf-only rollup ships every leaf id in one IN filter (64 KB body cap
+      ≈ 1,100 ids — a server-side LEAVES_OF op if a machine ever has that
+      many); `projects.path` collisions dedupe to the first id in the tree
+      (0 rows affected today; migration 0002 explains why paths can collide).

@@ -1,5 +1,11 @@
 # Debugging — the trace spine + the worktree protocol
 
+**Status: design only — nothing below is built yet.** The three
+implementations this file names (`packages/core/src/debug.ts`,
+`services/scrubber/src/debug.py`, `apps/web/src/debug.ts`) do not exist;
+they land with their milestones (core/web M5, scrubber M6). Until then,
+treat every path and env var here as a spec, not a fact.
+
 Ported from goldseam's proven pattern
 (`~/Projects/goldseam/.agents/reference/debug-tracing.md`): built-in,
 off-by-default file tracing so a bug is a `grep`, not a guess — plus a

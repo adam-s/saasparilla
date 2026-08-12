@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-**M4 next** — M0–M3 all passed (each adversarially reviewed, evidence in
+**M5 next** — M0–M4 all passed (each adversarially reviewed, evidence in
 gates/, gate flipped). Update this pointer at every milestone transition;
 it is the resume anchor after any compaction.
 
@@ -54,25 +54,38 @@ it is the resume anchor after any compaction.
   synthetic; privacy grep is the tripwire).
 - Editing docs/product/* except DECISIONS.md.
 
-## Efficiency rules (M3 retro — the loops that cost real time)
+## Efficiency rules (M3+M4 retros — the loops that cost real time)
 
 - Test isolation is step zero, not a fix: fresh DB + own flushed Redis
-  logical db BEFORE the first e2e is written. Shared state cost ~15
-  debugging rounds in M3; the two real bugs it happened to expose
-  deserved deliberate tests, not accidents.
+  logical db BEFORE the first e2e (shared state cost ~15 rounds in M3).
 - All fixture rows go in the seed; each test reads its own time window;
-  any mid-test insert cleans up in `finally`. Cleanup placed after an
-  assertion poisons the whole suite at first failure.
+  any mid-test insert cleans up in `finally` — cleanup after an
+  assertion poisons the suite at first failure.
 - A gate saying "every X" gets a test that ENUMERATES X from the source
-  of truth (the ErrorCode union, the endpoint index) — two M3 review
-  blockers were hand-listed inventories missing members.
-- Live smoke: first assert the process on the port was built from HEAD
-  (stale `--watch` servers 404'd new routes). After a load test, restart
-  before probing error paths — you'll meet your own 429.
-- Prefer Edit/Write over shell/python file rewrites: external edits make
-  the harness re-inject whole files into context (pure token cost).
-- Derive expectations from fixtures in code, or keep fixtures small
-  enough to eyeball — hand-computed orderings were wrong twice.
+  of truth (the ErrorCode union, the SLOT map, budgets.json) — hand-listed
+  inventories missed members in both M3 and M4.
+- Live smoke: first assert the process on the port serves a HEAD build
+  (stale servers bit M3 AND M4); after a load test, restart before
+  probing error paths — you'll meet your own 429.
+- Prefer Edit/Write over shell/python rewrites: external edits re-inject
+  whole files into context (pure token cost).
+- Derive expectations from fixtures in code — hand-computed values were
+  wrong twice.
+- A new check counts only once you have SEEN it red: break the thing and
+  watch it fail. "Page has text" passed five dead panels, and its
+  replacement's own wait was vacuous until proven against a hung API.
+- Never loosen an assertion in the commit that changes what it asserts —
+  an exact-match test regexed down hid a copy drift the same hour.
+- Anything rewritten during review gets a test pinning its semantics in
+  the same commit: the freshness line shipped wrong twice, untested twice.
+- Semantics core already defines are imported, never re-derived — the
+  web reinvented leaf-only as EQ and blanked every interior node.
+- Before spawning the milestone reviewer: every check the acceptance
+  block NAMES (a grep, a budget, a script) exists as runnable code — two
+  spec-named tripwires simply didn't exist in M4.
+- Quoted spec copy is pasted and asserted verbatim, never paraphrased.
+- Layout-dependent behavior (virtualization, scroll, sizes) is asserted
+  in the browser verifier — jsdom has no layout; stubbing it wastes rounds.
 
 ## Cadence
 
