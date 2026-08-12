@@ -3,7 +3,7 @@
 import { useNavigate } from "react-router"
 import { formatCompact } from "core"
 import { useDateWindow, useMetrics } from "@/api/hooks"
-import { SLOT, useSlots, valueOf } from "@/api/slots"
+import { SLOT, slotFailure, useSlots, valueOf } from "@/api/slots"
 import type { QueryFilter } from "@/api/types"
 import { PanelEmpty, PanelError, PanelSkeleton } from "@/components/states"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -16,6 +16,7 @@ export function ShapesBar({ filters }: { filters?: QueryFilter[] }) {
   const window = useDateWindow(range, new Date())
   const slots = useSlots()
   const metric = slots.id(SLOT.panelShapes)
+  const slotProblem = slotFailure(slots, metric ? [metric] : null)
 
   const query = useMetrics(
     metric
@@ -47,8 +48,8 @@ export function ShapesBar({ filters }: { filters?: QueryFilter[] }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {slots.error ? (
-          <PanelError error={slots.error} onRetry={slots.refetch} />
+        {slotProblem ? (
+          <PanelError error={slotProblem} onRetry={slots.refetch} />
         ) : query.isPending || slots.isLoading ? (
           <PanelSkeleton rows={3} />
         ) : query.isError ? (

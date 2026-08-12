@@ -234,6 +234,36 @@ async function run() {
     await page.close();
   }
 
+  {
+    const { page } = await openPage(context);
+    // A catalog that answers 200 but omits a slot parks that panel's query
+    // forever unless the panel treats an unresolvable slot as an error. This is
+    // the same failure as an API outage, minus the outage.
+    await page.route(
+      (url) => new URL(url).pathname === "/api/metadata/metrics",
+      async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        delete body.roles["panel.tools"];
+        await route.fulfill({ json: body });
+      }
+    );
+    await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded" });
+    await page
+      .locator('[data-slot="panel-error"]')
+      .first()
+      .waitFor({ timeout: 15_000 })
+      .catch(() => {});
+    const stuck = await page.locator('[data-slot="panel-skeleton"], [data-slot="skeleton"]').count();
+    const alerts = await page.locator('[data-slot="panel-error"]').count();
+    record(
+      "a missing metric slot errors instead of loading forever",
+      alerts > 0 && stuck === 0,
+      `${alerts} panel errors, ${stuck} still loading`
+    );
+    await page.close();
+  }
+
   // --- themes -------------------------------------------------------------
   for (const theme of ["light", "dark"]) {
     const { page, errors } = await openPage(context);

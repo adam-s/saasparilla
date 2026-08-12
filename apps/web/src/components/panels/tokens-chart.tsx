@@ -5,7 +5,7 @@ import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts"
 import { formatCompact } from "core"
 import { useDateWindow, useMetrics } from "@/api/hooks"
 import { bucketsIn, granularityFor } from "@/api/range"
-import { SLOT, useSlots, valueOf } from "@/api/slots"
+import { SLOT, slotFailure, useSlots, valueOf } from "@/api/slots"
 import type { QueryFilter } from "@/api/types"
 import { PanelEmpty, PanelError, PanelSkeleton } from "@/components/states"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -29,6 +29,7 @@ export function TokensChart({ filters }: { filters?: QueryFilter[] }) {
   const granularity = granularityFor(range)
   const slots = useSlots()
   const metrics = slots.ids(SLOT.seriesTotal, SLOT.seriesOutput, SLOT.seriesCacheRead)
+  const slotProblem = slotFailure(slots, metrics)
 
   const query = useMetrics(
     metrics
@@ -93,8 +94,8 @@ export function TokensChart({ filters }: { filters?: QueryFilter[] }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {slots.error ? (
-          <PanelError error={slots.error} onRetry={slots.refetch} />
+        {slotProblem ? (
+          <PanelError error={slotProblem} onRetry={slots.refetch} />
         ) : query.isPending || slots.isLoading ? (
           <PanelSkeleton rows={6} />
         ) : query.isError ? (

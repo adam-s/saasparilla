@@ -2,7 +2,7 @@
 // before it — feed every card's value and delta.
 import { useDateWindow, useMetrics } from "@/api/hooks"
 import { previousWindow } from "@/api/range"
-import { SLOT, useSlots, valueOf } from "@/api/slots"
+import { SLOT, slotFailure, useSlots, valueOf } from "@/api/slots"
 import type { QueryFilter, QueryRequest } from "@/api/types"
 import { PanelError } from "@/components/states"
 import { MetricCard } from "@/components/panels/metric-card"
@@ -27,13 +27,14 @@ export function KpiRow({ filters }: { filters?: QueryFilter[] }) {
   const current = useMetrics(metrics ? body(window.start, window.end) : null)
   const prior = useMetrics(metrics && previous ? body(previous.start, previous.end) : null)
 
-  // The catalog names the metrics these cards ask for; without it the queries
-  // never run, so its failure has to surface here rather than as four
-  // permanent skeletons.
-  if (slots.error)
+  // The catalog names the metrics these cards ask for; without it — or without
+  // the slots — the queries never run, so that has to surface here rather than
+  // as four permanent skeletons.
+  const slotProblem = slotFailure(slots, metrics)
+  if (slotProblem)
     return (
       <PanelError
-        error={slots.error}
+        error={slotProblem}
         onRetry={slots.refetch}
         title="Couldn't load the metric catalog"
       />

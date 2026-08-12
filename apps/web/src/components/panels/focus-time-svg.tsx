@@ -5,7 +5,7 @@
 import { formatDuration } from "core"
 import { useMetrics } from "@/api/hooks"
 import { addDays, toDateString } from "@/api/range"
-import { SLOT, useSlots, valueOf } from "@/api/slots"
+import { SLOT, slotFailure, useSlots, valueOf } from "@/api/slots"
 import type { QueryFilter } from "@/api/types"
 import { PanelEmpty, PanelError, PanelSkeleton } from "@/components/states"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -40,6 +40,7 @@ export function FocusTimeSvg({ filters }: { filters?: QueryFilter[] }) {
   const start = addDays(end, -(DAYS - 1))
   const slots = useSlots()
   const metric = slots.id(SLOT.kpiFocus)
+  const slotProblem = slotFailure(slots, metric ? [metric] : null)
 
   const query = useMetrics(
     metric
@@ -74,8 +75,8 @@ export function FocusTimeSvg({ filters }: { filters?: QueryFilter[] }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {slots.error ? (
-          <PanelError error={slots.error} onRetry={slots.refetch} />
+        {slotProblem ? (
+          <PanelError error={slotProblem} onRetry={slots.refetch} />
         ) : query.isPending || slots.isLoading ? (
           <PanelSkeleton rows={5} />
         ) : query.isError ? (

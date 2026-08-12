@@ -3,7 +3,7 @@
 // category color carries which kind of tool it is.
 import { formatCompact, formatRatio, toolCategory } from "core"
 import { useDateWindow, useMetrics } from "@/api/hooks"
-import { SLOT, useSlots, valueOf } from "@/api/slots"
+import { SLOT, slotFailure, useSlots, valueOf } from "@/api/slots"
 import type { QueryFilter } from "@/api/types"
 import { PanelEmpty, PanelError, PanelSkeleton } from "@/components/states"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -17,6 +17,7 @@ export function TopTools({ filters }: { filters?: QueryFilter[] }) {
   const window = useDateWindow(range, new Date())
   const slots = useSlots()
   const metrics = slots.ids(SLOT.panelTools, SLOT.panelToolErrors)
+  const slotProblem = slotFailure(slots, metrics)
 
   const query = useMetrics(
     metrics
@@ -61,8 +62,8 @@ export function TopTools({ filters }: { filters?: QueryFilter[] }) {
         {/* A failed catalog leaves this panel with no metric id to ask for, and
             a parked query stays "pending" forever — so the resolver's error
             comes first, before any loading branch. */}
-        {slots.error ? (
-          <PanelError error={slots.error} onRetry={slots.refetch} />
+        {slotProblem ? (
+          <PanelError error={slotProblem} onRetry={slots.refetch} />
         ) : query.isPending || slots.isLoading ? (
           <PanelSkeleton rows={6} />
         ) : query.isError ? (

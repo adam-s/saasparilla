@@ -59,6 +59,21 @@ export function useSlots(): SlotResolver {
   }, [data, isLoading, error, refetch])
 }
 
+/**
+ * Why a panel cannot ask for its data yet, or null if it can. Two failures look
+ * identical from a panel's side and both park its query forever: the catalog
+ * request failed, or it succeeded without the slot this panel needs. Neither
+ * may render as a skeleton that never resolves.
+ */
+export function slotFailure(slots: SlotResolver, ids: string[] | null): Error | null {
+  if (slots.error) return slots.error instanceof Error ? slots.error : new Error(String(slots.error))
+  if (!slots.isLoading && ids === null)
+    return new Error(
+      "The metric catalog doesn't say which metric fills this panel. Check GET /metadata/metrics."
+    )
+  return null
+}
+
 /** Reads a metric value out of a /query row without knowing the metric id. */
 export function valueOf(
   row: Record<string, unknown> | undefined,
