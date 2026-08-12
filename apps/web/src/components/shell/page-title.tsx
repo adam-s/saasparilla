@@ -1,5 +1,6 @@
 // Header title, derived from the route rather than pushed up from pages: the
 // project page shows its ancestors as breadcrumbs (each one clickable).
+import { Fragment } from "react"
 import { Link, useLocation, useParams } from "react-router"
 import { useDateWindow, useProjects } from "@/api/hooks"
 import { trail } from "@/lib/project-tree"
@@ -37,18 +38,21 @@ export function PageTitle() {
     <Breadcrumb>
       <BreadcrumbList>
         {path.map((node, i) => (
-          <BreadcrumbItem key={node.id}>
-            {i === path.length - 1 ? (
-              <BreadcrumbPage>{node.name}</BreadcrumbPage>
-            ) : (
-              <>
+          // The separator is a sibling <li>, never nested inside the item.
+          <Fragment key={node.id}>
+            <BreadcrumbItem>
+              {i === path.length - 1 ? (
+                <BreadcrumbPage>{node.name}</BreadcrumbPage>
+              ) : (
                 <BreadcrumbLink asChild>
-                  <Link to={withRange(`/p/${encodeURIComponent(node.id)}`, range)}>{node.name}</Link>
+                  <Link to={withRange(`/p/${encodeURIComponent(node.id)}`, range)}>
+                    {node.name}
+                  </Link>
                 </BreadcrumbLink>
-                <BreadcrumbSeparator />
-              </>
-            )}
-          </BreadcrumbItem>
+              )}
+            </BreadcrumbItem>
+            {i === path.length - 1 ? null : <BreadcrumbSeparator />}
+          </Fragment>
         ))}
       </BreadcrumbList>
     </Breadcrumb>

@@ -28,9 +28,10 @@ export function AppLayout() {
             </div>
           </div>
         </header>
-        <main className="flex flex-1 flex-col gap-4 p-4 lg:gap-6 lg:p-6">
+        {/* A div, not <main>: SidebarInset already renders the main landmark. */}
+        <div data-slot="page-content" className="flex flex-1 flex-col gap-4 p-4 lg:gap-6 lg:p-6">
           <Outlet />
-        </main>
+        </div>
       </SidebarInset>
     </SidebarProvider>
   )

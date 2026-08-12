@@ -67,6 +67,9 @@ export function SessionTimeline({ turns }: { turns: Turn[] }) {
     estimateSize: () => ESTIMATED_ROW_PX,
     overscan: 8,
     enabled: virtualize,
+    // A starting viewport so the first paint (and jsdom, which has no layout)
+    // renders rows; the real measurement replaces it immediately.
+    initialRect: { width: 800, height: 600 },
   })
 
   if (!virtualize)

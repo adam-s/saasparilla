@@ -11,6 +11,12 @@ export default defineConfig({
       "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
+  // `core` is a linked workspace package that builds to CJS (the Nest API needs
+  // CJS). Vite skips linked deps when pre-bundling, so named imports would fail
+  // in dev; listing it here makes esbuild convert it to ESM up front.
+  optimizeDeps: {
+    include: ["core"],
+  },
   server: {
     proxy: {
       "/api": {

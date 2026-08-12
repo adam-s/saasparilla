@@ -34,6 +34,14 @@ export default defineConfig([
       tailwindcss: { config: 'src/index.css' },
     },
   },
+  // Tests and their harness export fixtures and helpers alongside components;
+  // fast refresh is irrelevant to code that never ships.
+  {
+    files: ['src/test/**', '**/*.test.{ts,tsx}'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
+    },
+  },
   {
     files: ['src/components/ui/**', 'src/hooks/**'],
     rules: {

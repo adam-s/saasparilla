@@ -3,11 +3,13 @@ import { ApiError, api } from "./client"
 
 function mockFetch(status: number, body: unknown) {
   const fetchMock = vi.fn(
-    async (_url: string, _init?: RequestInit) =>
-      new Response(typeof body === "string" ? body : JSON.stringify(body), {
+    async (...args: unknown[]): Promise<Response> => {
+      void args
+      return new Response(typeof body === "string" ? body : JSON.stringify(body), {
         status,
         headers: { "content-type": "application/json" },
       })
+    }
   )
   vi.stubGlobal("fetch", fetchMock)
   return fetchMock
