@@ -44,6 +44,11 @@ export class IngestProcessor extends WorkerHost {
   }
 
   async process(): Promise<{ sessions: number; changed: number }> {
+    // INGEST_ENABLED=false must stop the WORKER, not just the scheduler: job
+    // schedulers live in Redis and outlive the process that created them, so a
+    // scheduler left by an earlier run had this worker importing real
+    // transcripts into a test database that only meant to hold fixtures.
+    if (this.config.get("INGEST_ENABLED") === "false") return { sessions: 0, changed: 0 };
     const dir = this.config.get<string>("CLAUDE_PROJECTS_DIR") ?? defaultProjectsDir();
     const result = await this.scanner.sweep(dir);
     for (const error of result.errors) this.log.warn(error);

@@ -37,6 +37,12 @@ Format: `- YYYY-MM-DD M<milestone>: <decision> — <one-line reason>.`
 - 2026-08-12 M3: tool-table metrics are bucketed and range-filtered on the tool call's own timestamp, not its session's start, so a call is counted in the period it happened. `session.started_at` remains available as an explicit filter field.
 - 2026-08-12 M3: a `tool.name` filter is rejected (INVALID_FILTER) unless every requested metric reads tool_calls — otherwise it would silently apply to some metrics in the response and not others.
 - 2026-08-12 M3: `/metadata/features` reports `llm: false` until M8 wires a provider, even when the `claude` binary is on PATH. A flag that promises a capability the server cannot serve is worse than no flag: the web app would render panels whose endpoints answer 503.
+- 2026-08-12 M3: the rate limiter's counters live in an injected singleton, not in the guard. Nest builds a class-based enhancer per module that uses it, so guard-held state gave each module its own allowance — a "100/min" limit that was really 100 per module.
+- 2026-08-12 M3: the cache key is namespaced by database name (`q:{db}:{version}:{hash}`, a deviation from 03-api.md's two-part key). The watermark version identifies a scan, not a dataset: two processes sharing one Redis but reading different databases collide on identical keys. Found the hard way — a previous test run's project tree answered this run's request.
+- 2026-08-12 M3: `INGEST_ENABLED=false` now stops the BullMQ **worker**, not just the scheduler. Job schedulers persist in Redis and outlive the process that created them, so a leftover scheduler had the e2e app importing real transcripts into the fixture database.
+- 2026-08-12 M3: e2e suites take their own Redis logical DBs (14, 15) and flush them at boot. Sharing db 0 with the dev stack is what let both of the two problems above reach the assertions.
+- 2026-08-12 M3: `/metadata/projects` lists every project, including those with zero sessions in the range, so the sidebar does not reshuffle as the date window moves.
+- 2026-08-12 M3: `/sessions?sort=cost` sorts a null cost as 0 (`coalesce`). NULLS LAST has no representable keyset cursor value; the cell still renders "–", never 0.
 
 ## Conflicts
 

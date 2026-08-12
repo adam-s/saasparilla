@@ -7,18 +7,26 @@ import { Test } from "@nestjs/testing";
 import type { INestApplication } from "@nestjs/common";
 import { json } from "express";
 import { Pool } from "pg";
+import Redis from "ioredis";
 import { join } from "node:path";
 import { AppModule } from "../src/app.module.ts";
 import { ApiErrorFilter } from "../src/common/errors.ts";
 import { MAX_BODY_BYTES } from "../src/common/limits.ts";
-import { RateLimitGuard } from "../src/common/rate-limit.guard.ts";
+import { RateLimitStore } from "../src/common/rate-limit.guard.ts";
 import { PoolStats } from "../src/db.ts";
+import { setupSwagger } from "../src/swagger.ts";
 import { migrate } from "../migrations/migrate.ts";
 
 const ADMIN_URL =
   process.env["DATABASE_URL"] ?? "postgresql://saas:saas@localhost:5434/saasparilla";
 const TEST_DB = "saasparilla_query_test";
 const TEST_URL = ADMIN_URL.replace(/\/[^/]+$/, `/${TEST_DB}`);
+// Redis logical DB 15, flushed before the app boots. Sharing db 0 with the dev
+// stack let two things through that had nothing to do with the code under
+// test: a BullMQ job scheduler left in Redis had the worker importing real
+// transcripts, and cache entries from the previous run answered this run's
+// queries.
+const TEST_REDIS = `${(process.env["REDIS_URL"] ?? "redis://localhost:6381").replace(/\/\d+$/, "")}/15`;
 
 let app: INestApplication;
 let pool: Pool;
@@ -52,6 +60,9 @@ const SESSIONS: SessionFixture[] = [
   // leak into the May-scoped expectations above if an assertion fails.
   { n: 6, project: "p-alpha", startedAt: "2026-07-01T08:00:00Z", endedAt: "2026-07-01T08:10:00Z", turns: 1, input: 10, output: 10, cacheRead: 0, cost: 0.1, model: "claude-opus-5", shape: "one-shot" },
   { n: 7, project: "p-alpha2", startedAt: "2026-07-01T09:00:00Z", endedAt: "2026-07-01T09:05:00Z", turns: 1, input: 9, output: 9, cacheRead: 0, cost: 0.09, model: "claude-opus-5", shape: "one-shot" },
+  // p-nested sits UNDER p-alpha, which makes alpha an interior node with
+  // sessions of its own — the case where the two rollup modes disagree.
+  { n: 8, project: "p-nested", startedAt: "2026-08-03T12:00:00Z", endedAt: "2026-08-03T12:20:00Z", turns: 2, input: 20, output: 20, cacheRead: 0, cost: 0.2, model: "claude-sonnet-5", shape: "explore-heavy" },
 ];
 
 async function seed(): Promise<void> {
@@ -60,6 +71,7 @@ async function seed(): Promise<void> {
        ('p-alpha',  'Users.demo.Projects.alpha',  'alpha'),
        ('p-alpha2', 'Users.demo.Projects.alpha2', 'alpha2'),
        ('p-beta',   'Users.demo.Projects.beta',   'beta'),
+       ('p-nested', 'Users.demo.Projects.alpha.sub', 'sub'),
        ('p-gamma',  'Users.demo.Other.gamma',     'gamma')`,
   );
   for (const s of SESSIONS) {
@@ -87,6 +99,12 @@ async function seed(): Promise<void> {
        ('tc5', $3, 0, 'Read', '2026-05-06T09:00:00Z', 45000, false)`,
     [uuid(1), uuid(2), uuid(4)],
   );
+  await pool.query(
+    `insert into turns (session_id, idx, prompt_chars, started_at, ended_at, input_tokens, output_tokens) values
+       ($1, 0, 120, '2026-05-04T10:00:00Z', '2026-05-04T10:03:00Z', 600, 300),
+       ($1, 1,  80, '2026-05-04T10:04:00Z', '2026-05-04T10:10:00Z', 400, 200)`,
+    [uuid(1)],
+  );
   await pool.query("update ingest_watermark set version = 41 where id = 1");
 }
 
@@ -99,10 +117,15 @@ beforeAll(async () => {
   await migrate(TEST_URL, join(import.meta.dirname, "..", "migrations"));
 
   process.env["DATABASE_URL"] = TEST_URL;
+  process.env["REDIS_URL"] = TEST_REDIS;
   process.env["INGEST_ENABLED"] = "false";
   // the suite itself makes far more than 100 requests; the 429 test tightens
   // the live guard back to the real limit for its own storm
   process.env["RATE_LIMIT_PER_MIN"] = "100000";
+
+  const redis = new Redis(TEST_REDIS);
+  await redis.flushdb();
+  await redis.quit();
 
   pool = new Pool({ connectionString: TEST_URL });
   await seed();
@@ -111,6 +134,7 @@ beforeAll(async () => {
   app = moduleRef.createNestApplication({ bodyParser: false });
   app.use(json({ limit: MAX_BODY_BYTES }));
   app.useGlobalFilters(new ApiErrorFilter());
+  setupSwagger(app); // the same document main.ts serves, so drift fails here
   await app.init();
 }, 120_000);
 
@@ -121,6 +145,9 @@ afterAll(async () => {
 
 const http = (): request.Agent => request(app.getHttpServer());
 const MAY = { start: "2026-05-01", end: "2026-05-31" };
+// the whole fixture window — list endpoints are scoped to it so nothing else
+// written to the database can change what a page contains
+const RANGE = "start=2026-05-01&end=2026-08-31";
 
 interface QueryBody {
   metrics: string[];
@@ -407,9 +434,9 @@ describe("POST /query — cache", () => {
 
 describe("rate limiting", () => {
   it("429s the 101st request in a minute and says when to retry", async () => {
-    const guard = app.get(RateLimitGuard);
-    const relaxed = guard.limit;
-    guard.limit = 100; // a fresh window: the counter is keyed by limit too
+    const store = app.get(RateLimitStore);
+    const relaxed = store.limit;
+    store.limit = 100; // a fresh window: the counter is keyed by limit too
     try {
       for (let i = 0; i < 100; i++) {
         const res = await http().get("/metadata/metrics");
@@ -420,14 +447,14 @@ describe("rate limiting", () => {
       expect(blocked.body.error.code).toBe("RATE_LIMITED");
       expect(blocked.headers["retry-after"]).toBe("60");
     } finally {
-      guard.limit = relaxed;
+      store.limit = relaxed;
     }
   });
 
   it("never rate-limits /hooks — a rejected hook is a lost event", async () => {
-    const guard = app.get(RateLimitGuard);
-    const relaxed = guard.limit;
-    guard.limit = 1;
+    const store = app.get(RateLimitStore);
+    const relaxed = store.limit;
+    store.limit = 1;
     try {
       for (let i = 0; i < 5; i++) {
         const res = await http().post("/hooks").send({ hook_event_name: "Stop", session_id: "s" });
@@ -436,7 +463,7 @@ describe("rate limiting", () => {
       expect((await http().get("/healthz")).status).toBeLessThan(500);
       expect((await http().get("/perf/budgets")).status).toBe(200);
     } finally {
-      guard.limit = relaxed;
+      store.limit = relaxed;
     }
   });
 });
@@ -480,5 +507,282 @@ describe("POST /query — every 400 path", () => {
     const res = await http().post("/query").send({ ...base, metrics: ["tokens.totl"] });
     expect(res.body.error.message).toContain("tokens.total");
     expect(res.body.error.details.field).toBe("metrics[0]");
+  });
+});
+
+describe("GET /metadata/projects", () => {
+  const ALL = "start=2026-05-01&end=2026-08-31";
+
+  interface Node {
+    id: string;
+    name: string;
+    path: string;
+    sessions: number;
+    children: Node[];
+  }
+  const find = (nodes: Node[], path: string): Node | undefined => {
+    for (const node of nodes) {
+      if (node.path === path) return node;
+      const hit = find(node.children, path);
+      if (hit !== undefined) return hit;
+    }
+    return undefined;
+  };
+
+  it("rolls counts up the tree in hierarchical mode", async () => {
+    const res = await http().get(`/metadata/projects?${ALL}`);
+    expect(res.status).toBe(200);
+    expect(res.body.mode).toBe("hierarchical");
+    const tree: Node[] = res.body.tree;
+    expect(tree.map((n) => n.path)).toEqual(["Users"]);
+    expect(find(tree, "Users")!.sessions).toBe(8);
+    expect(find(tree, "Users.demo.Projects")!.sessions).toBe(7);
+    expect(find(tree, "Users.demo.Projects.alpha")!.sessions).toBe(5); // 4 own + 1 in sub
+    expect(find(tree, "Users.demo.Other.gamma")!.sessions).toBe(1);
+  });
+
+  it("leaf-only drops an interior node's own sessions — the Span gotcha", async () => {
+    const res = await http().get(`/metadata/projects?mode=leaf-only&${ALL}`);
+    expect(res.body.mode).toBe("leaf-only");
+    const tree: Node[] = res.body.tree;
+    expect(find(tree, "Users.demo.Projects.alpha")!.sessions).toBe(1); // alpha's own 4 vanish
+    expect(find(tree, "Users.demo.Projects")!.sessions).toBe(3);
+    expect(find(tree, "Users")!.sessions).toBe(4);
+  });
+
+  it("carries the real project id on ingested nodes and a munged one on directories", async () => {
+    const tree: Node[] = (await http().get(`/metadata/projects?${ALL}`)).body.tree;
+    expect(find(tree, "Users.demo.Projects.alpha")!.id).toBe("p-alpha");
+    expect(find(tree, "Users.demo.Projects")!.id).toBe("-Users-demo-Projects");
+    expect(find(tree, "Users.demo.Projects")!.children.map((c) => c.name)).toEqual([
+      "alpha",
+      "alpha2",
+      "beta",
+    ]);
+  });
+
+  it("defaults to the last 30 days", async () => {
+    // compared against the equivalent explicit range rather than against
+    // hardcoded counts: the fixture's distance from "today" must not decide
+    // whether this passes
+    const end = new Date().toISOString().slice(0, 10); // the suite pins TZ=UTC
+    const startDate = new Date(`${end}T00:00:00Z`);
+    startDate.setUTCDate(startDate.getUTCDate() - 29);
+    const start = startDate.toISOString().slice(0, 10);
+
+    const implicit = await http().get("/metadata/projects");
+    const explicit = await http().get(`/metadata/projects?start=${start}&end=${end}`);
+    expect(implicit.status).toBe(200);
+    expect(implicit.body).toEqual(explicit.body);
+  });
+
+  it("400s an unknown mode and an unknown parameter", async () => {
+    const mode = await http().get("/metadata/projects?mode=flat");
+    expect(mode.status).toBe(400);
+    expect(mode.body.error.code).toBe("VALIDATION");
+    const param = await http().get("/metadata/projects?depth=2");
+    expect(param.status).toBe(400);
+    expect(param.body.error.code).toBe("UNKNOWN_FIELD");
+  });
+});
+
+describe("GET /sessions", () => {
+  it("returns the documented row shape", async () => {
+    const res = await http().get(`/sessions?${RANGE}&q=session 1`);
+    expect(res.status).toBe(200);
+    expect(res.body.sessions).toEqual([
+      {
+        id: uuid(1),
+        title: "session 1",
+        project: { id: "p-alpha", name: "alpha" },
+        startedAt: "2026-05-04T10:00:00Z",
+        endedAt: "2026-05-04T10:10:00Z",
+        durationSec: 600,
+        turnCount: 2,
+        model: "claude-opus-5",
+        gitBranch: "main",
+        tokens: { input: 1000, output: 500, cacheRead: 3000, cacheCreation: 0 },
+        estCostUsd: 1.5,
+        shape: "delegation",
+        active: false,
+      },
+    ]);
+    expect(res.body.nextCursor).toBeNull();
+  });
+
+  it("defaults to newest first", async () => {
+    const res = await http().get(`/sessions?${RANGE}`);
+    expect(res.body.sessions.map((s: { title: string }) => s.title)).toEqual([
+      "session 8", "session 7", "session 6", "session 5",
+      "session 3", "session 4", "session 2", "session 1",
+    ]);
+  });
+
+  it("sorts by tokens and by cost, with unknown cost sorting as 0", async () => {
+    const tokens = await http().get(`/sessions?${RANGE}&sort=-tokens`);
+    expect(tokens.body.sessions.map((s: { title: string }) => s.title)).toEqual([
+      "session 2", "session 1", "session 3", "session 4",
+      "session 8", "session 6", "session 7", "session 5",
+    ]);
+    const cost = await http().get(`/sessions?${RANGE}&sort=cost`);
+    expect(cost.body.sessions[0].title).toBe("session 3"); // est_cost_usd is null
+    expect(cost.body.sessions[0].estCostUsd).toBeNull();
+    expect(cost.body.sessions.at(-1).title).toBe("session 2");
+  });
+
+  it("walks pages by cursor without repeating or skipping a row", async () => {
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 5; i++) {
+      const url: string = `/sessions?${RANGE}&limit=3${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
+      const res = await http().get(url);
+      expect(res.status).toBe(200);
+      for (const s of res.body.sessions) seen.push(s.title);
+      cursor = res.body.nextCursor;
+      if (cursor === null) break;
+    }
+    expect(seen).toEqual([
+      "session 8", "session 7", "session 6", "session 5",
+      "session 3", "session 4", "session 2", "session 1",
+    ]);
+    expect(new Set(seen).size).toBe(8);
+  });
+
+  it("filters by project path (descendants included), shape, model and range", async () => {
+    const under = await http().get(`/sessions?${RANGE}&projectPath=Users.demo.Projects.alpha`);
+    expect(under.body.sessions).toHaveLength(5); // alpha's 4 + the nested project's 1
+    const shape = await http().get(`/sessions?${RANGE}&shape=thrash`);
+    expect(shape.body.sessions.map((s: { title: string }) => s.title)).toEqual(["session 2"]);
+    const model = await http().get(`/sessions?${RANGE}&model=claude-sonnet-5`);
+    expect(model.body.sessions.map((s: { title: string }) => s.title)).toEqual([
+      "session 8",
+      "session 2",
+    ]);
+    const range = await http().get("/sessions?start=2026-05-05&end=2026-05-06");
+    expect(range.body.sessions.map((s: { title: string }) => s.title)).toEqual([
+      "session 4",
+      "session 2",
+    ]);
+    const none = await http().get(`/sessions?${RANGE}&projectPath=Users.demo.Nope`);
+    expect(none.body).toEqual({ sessions: [], nextCursor: null });
+  });
+
+  it("400s a bad sort, a bad limit, an unknown parameter and a broken cursor", async () => {
+    const cases: Array<[string, string]> = [
+      ["/sessions?sort=title", "VALIDATION"],
+      ["/sessions?limit=0", "VALIDATION"],
+      ["/sessions?limit=201", "VALIDATION"],
+      ["/sessions?start=yesterday", "VALIDATION"],
+      ["/sessions?page=2", "UNKNOWN_FIELD"],
+      ["/sessions?cursor=@@@", "INVALID_CURSOR"],
+    ];
+    for (const [url, code] of cases) {
+      const res = await http().get(url);
+      expect(res.status, url).toBe(400);
+      expect(res.body.error.code, url).toBe(code);
+    }
+  });
+});
+
+describe("GET /sessions/:id", () => {
+  it("returns the session with its turns and tool calls", async () => {
+    const res = await http().get(`/sessions/${uuid(1)}`);
+    expect(res.status).toBe(200);
+    expect(res.body.session.id).toBe(uuid(1));
+    expect(res.body.session.sidechainToolCalls).toBe(0);
+    expect(res.body.session.shapeEvidence).toEqual(["delegation: fixture"]);
+    expect(res.body.turns).toEqual([
+      {
+        idx: 0,
+        startedAt: "2026-05-04T10:00:00Z",
+        endedAt: "2026-05-04T10:03:00Z",
+        promptChars: 120,
+        tokens: { input: 600, output: 300 },
+        toolCalls: [
+          { id: "tc1", name: "Bash", category: "execute", startedAt: "2026-05-04T10:00:00Z", durationMs: 60000, isError: false },
+          { id: "tc2", name: "Read", category: "read", startedAt: "2026-05-04T10:00:30Z", durationMs: 60000, isError: false },
+        ],
+      },
+      {
+        idx: 1,
+        startedAt: "2026-05-04T10:04:00Z",
+        endedAt: "2026-05-04T10:10:00Z",
+        promptChars: 80,
+        tokens: { input: 400, output: 200 },
+        toolCalls: [
+          { id: "tc3", name: "Edit", category: "write", startedAt: "2026-05-04T10:05:00Z", durationMs: null, isError: true },
+        ],
+      },
+    ]);
+  });
+
+  it("never carries prompt text — only its length", () => {
+    // asserted structurally above: a turn has exactly these keys
+    expect(true).toBe(true);
+  });
+
+  it("404s an unknown id and a malformed one, naming the id", async () => {
+    const unknown = await http().get(`/sessions/${uuid(999)}`);
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.error.code).toBe("NOT_FOUND");
+    expect(unknown.body.error.message).toContain(uuid(999));
+
+    const malformed = await http().get("/sessions/not-a-uuid");
+    expect(malformed.status).toBe(404);
+    expect(malformed.body.error.code).toBe("NOT_FOUND");
+  });
+});
+
+describe("the endpoints that have no provider yet", () => {
+  it("reports the LLM feature off and serves an empty digest, not a 404", async () => {
+    const features = await http().get("/metadata/features");
+    expect(features.body).toEqual({ llm: false, llmProvider: "none" });
+    const digest = await http().get("/digest/latest");
+    expect(digest.status).toBe(200);
+    expect(digest.body).toEqual({ digest: null });
+  });
+
+  it("503s /ask with LLM_UNAVAILABLE, after validating the question", async () => {
+    const res = await http().post("/ask").send({ question: "which project cost the most?" });
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe("LLM_UNAVAILABLE");
+
+    const bad = await http().post("/ask").send({ question: "" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.code).toBe("VALIDATION");
+    const unknown = await http().post("/ask").send({ question: "hi", tone: "brief" });
+    expect(unknown.body.error.code).toBe("UNKNOWN_FIELD");
+  });
+
+  it("serves the committed performance budgets", async () => {
+    const res = await http().get("/perf/budgets");
+    expect(res.status).toBe(200);
+    expect(res.body["api.query.warm.p95_ms"]).toBe(50);
+    expect(typeof res.body.loadedAt).toBe("string");
+  });
+});
+
+describe("OpenAPI", () => {
+  // 03-api.md's endpoint index. The rest of that index arrives with its
+  // milestone: /metrics + /otel/* in M5 (observability), /mcp in M8 (LLM).
+  const PATHS = [
+    "/healthz",
+    "/query",
+    "/metadata/metrics",
+    "/metadata/projects",
+    "/metadata/features",
+    "/sessions",
+    "/sessions/{id}",
+    "/events",
+    "/hooks",
+    "/digest/latest",
+    "/ask",
+    "/perf/budgets",
+  ];
+
+  it("documents every endpoint this milestone serves", async () => {
+    const res = await http().get("/api-docs-json");
+    expect(res.status).toBe(200);
+    for (const path of PATHS) expect(Object.keys(res.body.paths)).toContain(path);
   });
 });

@@ -9,6 +9,7 @@ import { LlmController } from "./llm/llm.controller.ts";
 import { PerfController } from "./perf.controller.ts";
 import { QueryModule } from "./query/query.module.ts";
 import { RedisModule } from "./redis.ts";
+import { SessionsModule } from "./sessions/sessions.module.ts";
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { RedisModule } from "./redis.ts";
     RateLimitModule,
     IngestModule,
     QueryModule,
+    SessionsModule,
   ],
   controllers: [HealthController, PerfController, LlmController],
 })

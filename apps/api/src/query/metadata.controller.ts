@@ -1,20 +1,84 @@
 // GET /metadata/* — the self-describing surface. The web apps hardcode no
 // metric ids, no units, and no tooltip text: they read them from here, so the
 // catalog in metrics.catalog.ts is the single source of truth for both.
-import { Controller, Get, UseGuards } from "@nestjs/common";
-import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import { Controller, Get, Query, UseGuards } from "@nestjs/common";
+import { ApiOperation, ApiQuery, ApiTags } from "@nestjs/swagger";
+import type { RollupMode } from "core";
+import { defaultRange, isDateString } from "../common/dates.ts";
+import { ApiError } from "../common/errors.ts";
 import { RateLimitGuard } from "../common/rate-limit.guard.ts";
+import { CacheService } from "./cache.service.ts";
 import { catalog, type CatalogEntry } from "./metrics.catalog.ts";
+import { ProjectsService, type ProjectNode } from "./projects.service.ts";
+import { QueryService } from "./query.service.ts";
 import { resolveProvider, type ProviderName } from "../llm/provider.ts";
+
+const MODES: RollupMode[] = ["hierarchical", "leaf-only"];
+const PROJECT_PARAMS = new Set(["mode", "start", "end", "fresh"]);
 
 @ApiTags("metadata")
 @UseGuards(RateLimitGuard)
 @Controller("metadata")
 export class MetadataController {
+  constructor(
+    private readonly projects: ProjectsService,
+    private readonly queries: QueryService,
+    private readonly cache: CacheService,
+  ) {}
+
   @Get("metrics")
   @ApiOperation({ summary: "Metric catalog: id, name, unit, description, groupBys" })
   metrics(): { metrics: CatalogEntry[] } {
     return { metrics: catalog() };
+  }
+
+  @Get("projects")
+  @ApiOperation({ summary: "Project tree with session counts, hierarchical or leaf-only" })
+  @ApiQuery({ name: "mode", required: false, enum: MODES })
+  @ApiQuery({ name: "start", required: false, description: "YYYY-MM-DD, default 30 days ago" })
+  @ApiQuery({ name: "end", required: false, description: "YYYY-MM-DD, default today" })
+  async projectTree(
+    @Query() params: Record<string, string>,
+  ): Promise<{ tree: ProjectNode[]; mode: RollupMode }> {
+    for (const key of Object.keys(params))
+      if (!PROJECT_PARAMS.has(key))
+        throw new ApiError(
+          "UNKNOWN_FIELD",
+          `Unknown query parameter '${key}'. Valid: ${[...PROJECT_PARAMS].join(", ")}.`,
+          { field: key },
+        );
+
+    const mode = (params["mode"] ?? "hierarchical") as RollupMode;
+    if (!MODES.includes(mode))
+      throw new ApiError("VALIDATION", `mode must be one of ${MODES.join(", ")}.`, {
+        field: "mode",
+      });
+
+    const tz = this.queries.timezone;
+    const fallback = defaultRange(tz);
+    const start = params["start"] ?? fallback.start;
+    const end = params["end"] ?? fallback.end;
+    for (const [field, value] of [
+      ["start", start],
+      ["end", end],
+    ])
+      if (!isDateString(value))
+        throw new ApiError("VALIDATION", `${field} must be a date as YYYY-MM-DD.`, { field });
+    if (end < start)
+      throw new ApiError("VALIDATION", `end (${end}) is before start (${start}).`, { field: "end" });
+
+    const watermarkVersion = await this.queries.watermarkVersion();
+    const key = this.cache.key(watermarkVersion, {
+      route: "GET /metadata/projects",
+      mode,
+      start,
+      end,
+      tz,
+    });
+    return this.cache.through(key, params["fresh"] === "1", async () => ({
+      tree: await this.projects.tree(start, end, mode, tz),
+      mode,
+    }));
   }
 
   @Get("features")

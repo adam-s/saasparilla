@@ -8,6 +8,7 @@
 // 2. Redis is best-effort. A Redis outage degrades to the in-process cache and
 //    then to Postgres — it must never turn a working query into a 500.
 import { Inject, Injectable, Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import type Redis from "ioredis";
 import { createHash } from "node:crypto";
 import { LruTtl } from "core";
@@ -26,11 +27,27 @@ export class CacheService {
   hits = 0;
   misses = 0;
 
-  constructor(@Inject(REDIS) private readonly redis: Redis) {}
+  /**
+   * The dataset this process serves. 03-api.md's key is
+   * `q:{watermarkVersion}:{hash}`; the database name is prepended because the
+   * watermark alone does not identify the DATA — two API processes sharing a
+   * Redis but reading different databases (test vs dev here; blue/green or a
+   * restored snapshot in production) collide on identical keys and serve each
+   * other's rows. Found by exactly that: a stale test run's tree.
+   */
+  private readonly namespace: string;
+
+  constructor(
+    @Inject(REDIS) private readonly redis: Redis,
+    config: ConfigService,
+  ) {
+    const url = config.get<string>("DATABASE_URL") ?? "";
+    this.namespace = url.slice(url.lastIndexOf("/") + 1).split("?")[0] || "default";
+  }
 
   key(watermarkVersion: number, request: unknown): string {
     const digest = createHash("sha256").update(canonicalJson(request)).digest("hex");
-    return `q:${watermarkVersion}:${digest}`;
+    return `q:${this.namespace}:${watermarkVersion}:${digest}`;
   }
 
   /**

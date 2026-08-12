@@ -8,6 +8,7 @@ import { Test } from "@nestjs/testing";
 import type { INestApplication } from "@nestjs/common";
 import { json } from "express";
 import { Pool } from "pg";
+import Redis from "ioredis";
 import { AppModule } from "../src/app.module.ts";
 import { ApiErrorFilter } from "../src/common/errors.ts";
 import { MAX_BODY_BYTES } from "../src/common/limits.ts";
@@ -19,6 +20,10 @@ const ADMIN_URL =
   process.env["DATABASE_URL"] ?? "postgresql://saas:saas@localhost:5434/saasparilla";
 const TEST_DB = "saasparilla_http_test";
 const TEST_URL = ADMIN_URL.replace(/\/[^/]+$/, `/${TEST_DB}`);
+// Redis logical DB 14: db 0 is shared with the dev stack, whose BullMQ job
+// scheduler would otherwise have this app's worker sweeping real transcripts
+// into the test database.
+const TEST_REDIS = `${(process.env["REDIS_URL"] ?? "redis://localhost:6381").replace(/\/\d+$/, "")}/14`;
 
 let app: INestApplication;
 let pool: Pool;
@@ -31,7 +36,12 @@ beforeAll(async () => {
   await migrate(TEST_URL, join(import.meta.dirname, "..", "migrations"));
 
   process.env["DATABASE_URL"] = TEST_URL;
+  process.env["REDIS_URL"] = TEST_REDIS;
   process.env["INGEST_ENABLED"] = "false"; // no background sweeps during tests
+
+  const redis = new Redis(TEST_REDIS);
+  await redis.flushdb();
+  await redis.quit();
 
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
   app = moduleRef.createNestApplication({ bodyParser: false });

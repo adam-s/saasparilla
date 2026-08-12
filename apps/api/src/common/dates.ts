@@ -1,0 +1,37 @@
+// Date helpers for endpoints whose ranges default to "the last 30 days".
+// Everything the API accepts and returns as a date is a calendar date in the
+// server timezone (01-domain.md §Time semantics), never an instant.
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function isDateString(value: unknown): value is string {
+  return typeof value === "string" && DATE_RE.test(value) && !Number.isNaN(Date.parse(value));
+}
+
+/** ISO-8601 UTC with `Z`, seconds precision — the format 03-api.md returns. */
+export function iso(value: Date | null | undefined): string | null {
+  return value === null || value === undefined ? null : `${value.toISOString().slice(0, 19)}Z`;
+}
+
+/** Today as YYYY-MM-DD in `tz`. en-CA is the locale whose short date IS ISO. */
+export function todayIn(tz: string, now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
+/** `days` before the given calendar date, as YYYY-MM-DD. */
+export function daysBefore(date: string, days: number): string {
+  const shifted = new Date(`${date}T00:00:00Z`);
+  shifted.setUTCDate(shifted.getUTCDate() - days);
+  return shifted.toISOString().slice(0, 10);
+}
+
+/** The default window used by every endpoint that does not require a range. */
+export function defaultRange(tz: string): { start: string; end: string } {
+  const end = todayIn(tz);
+  return { start: daysBefore(end, 29), end }; // 30 days inclusive
+}
