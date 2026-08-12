@@ -5,7 +5,7 @@
       "scope": "T1.1-T1.6 scaffold + harness artifacts + init.sh + temp/ gitignored",
       "gate": "pnpm check green; both dev servers serve hello pages; harness artifacts exist (asserted by scripts/assert-harness.mjs, not eyeballed)",
       "artifact": "gates/M0.txt",
-      "status": "failing"
+      "status": "passing"
     },
     "M1": {
       "scope": "T3.1-T3.8 algorithms + T2.2 parser/assembler in packages/core",

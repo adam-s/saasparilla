@@ -31,9 +31,11 @@ check("gates.json parses and every gate has status+artifact", () => {
 check(".claude/settings.json has deny guardrails", () => {
   const s = JSON.parse(readFileSync(resolve(root, ".claude/settings.json"), "utf8"));
   const deny = s.permissions?.deny ?? [];
-  for (const needle of ["git push", "git reset", "git rebase"]) {
+  for (const needle of ["git push", "git reset", "git rebase", "~/.claude"]) {
     if (!deny.some((d) => d.includes(needle))) throw new Error(`missing deny for '${needle}'`);
   }
+  if ((s.permissions?.allow ?? []).length === 0)
+    throw new Error("no read-only evidence commands allowed");
 });
 
 check(".claude/rules/build-protocol.md exists and is ≤100 lines", () => {

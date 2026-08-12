@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "pnpm@10.34.5",
   "scripts": {
-    "check": "pnpm -r typecheck && pnpm -r lint && pnpm -r test",
+    "check": "pnpm -r typecheck && pnpm -r lint && pnpm -r test && pnpm --filter web build",
     "dev": "pnpm --parallel --filter ./apps/* dev",
     "migrate": "pnpm --filter api migrate",
     "seed": "node --experimental-strip-types tools/seed.ts",

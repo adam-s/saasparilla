@@ -11,9 +11,7 @@
       "Bash(git rebase:*)",
       "Bash(git filter-branch:*)",
       "Write(~/.claude/**)",
-      "Edit(~/.claude/**)",
-      "Write(../**)",
-      "Edit(../**)"
+      "Edit(~/.claude/**)"
     ],
     "allow": [
       "Bash(git status:*)",

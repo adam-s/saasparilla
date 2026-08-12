@@ -2,8 +2,9 @@
 
 ## Current milestone
 
-**M0** — scaffold + harness artifacts. Update this pointer at every
-milestone transition; it is the resume anchor after any compaction.
+**M1→M2** — M0 passed (reviewed + flipped). M1 core built, awaiting its
+review. Update this pointer at every milestone transition; it is the
+resume anchor after any compaction.
 
 ## Session ritual (after every resume/compaction, before new work)
 
