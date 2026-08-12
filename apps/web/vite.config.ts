@@ -3,6 +3,14 @@ import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vitest/config"
 
+const API_PROXY = {
+  "/api": {
+    target: "http://localhost:3001",
+    changeOrigin: true,
+    rewrite: (path: string) => path.replace(/^\/api/, ""),
+  },
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -17,15 +25,11 @@ export default defineConfig({
   optimizeDeps: {
     include: ["core"],
   },
-  server: {
-    proxy: {
-      "/api": {
-        target: "http://localhost:3001",
-        changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/api/, ""),
-      },
-    },
-  },
+  // Dev and preview proxy identically: ui-spec.mjs measures the script-time
+  // budget against `vite preview` (production assets), where the number means
+  // something — a dev bundle is ~4x slower and would fail for the wrong reason.
+  server: { proxy: API_PROXY },
+  preview: { proxy: API_PROXY },
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],

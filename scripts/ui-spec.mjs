@@ -6,13 +6,19 @@
 // (no raw palette literals), both themes render, and the DOM-scaling budget in
 // perf/budgets.json holds. Exits 1 on any failure — this is a gate, not a report.
 //
-// Usage: node scripts/ui-spec.mjs [--web http://localhost:5173] [--api http://localhost:3001]
+// Run it against the PRODUCTION build, not the dev server: the script-time
+// budget is meaningless on unminified dev assets (measured 598 ms vs 120 ms).
+//   pnpm --filter web build && pnpm --filter web preview --port 4173
+//   RATE_LIMIT_PER_MIN=100000 node apps/api/dist/main.js
+//   pnpm ui-spec
+//
+// Usage: node scripts/ui-spec.mjs [--web http://localhost:4173] [--api http://localhost:3001]
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2) args.set(process.argv[i], process.argv[i + 1]);
-const WEB = args.get("--web") ?? "http://localhost:5173";
+const WEB = args.get("--web") ?? "http://localhost:4173";
 const API = args.get("--api") ?? "http://localhost:3001";
 
 const budgets = JSON.parse(await readFile(new URL("../perf/budgets.json", import.meta.url), "utf8"));
@@ -201,6 +207,38 @@ async function run() {
         `${small.rows}→${all.rows} rows, node ratio ${ratio.toFixed(2)} ≤ ${budget})`,
       ratio <= budget
     );
+  }
+
+  // --- script-time budget --------------------------------------------------
+  // "Interactive" = every panel has its data and no skeleton is left. Measured
+  // with CDP's cumulative ScriptDuration, which is what the budget names.
+  {
+    const { page } = await openPage(context);
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Performance.enable");
+    await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded" });
+
+    const isDev = await page.evaluate(() =>
+      [...document.scripts].some((s) => s.src.includes("/@vite/client"))
+    );
+    await page.locator('[data-slot="metric-card"]').first().waitFor({ timeout: 30_000 });
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-slot="panel-skeleton"]').length === 0,
+      { timeout: 30_000 }
+    );
+    const metrics = await cdp.send("Performance.getMetrics");
+    const scriptMs = metrics.metrics.find((m) => m.name === "ScriptDuration").value * 1000;
+    const budget = budgets["web.script_ms.overview_1k_sessions"];
+    const stored = await fetch(`${API}/sessions?limit=1`).then((r) => r.ok);
+
+    if (isDev)
+      record("Overview script time is measured on a production build", false, "this is the dev server — build and `vite preview` first");
+    else
+      record(
+        `Overview interactive within the script budget (${scriptMs.toFixed(0)} ms ≤ ${budget} ms)`,
+        scriptMs <= budget && stored
+      );
+    await page.close();
   }
 
   // --- long-session windowing ---------------------------------------------
