@@ -76,12 +76,15 @@ export function Dashboard({
           </CardHeader>
           <div className="px-6 pb-6">
             <p className="text-muted-foreground mb-3 text-sm">
-              Import your Claude Code history to fill this dashboard.
+              Run <code>pnpm ingest</code> to import your Claude Code history.
             </p>
             <CopyCommand command="pnpm ingest" />
           </div>
         </Card>
       ) : rangeIsEmpty ? (
+        // Only the data panels collapse (04-web-app.md: panels 2–5). The LLM
+        // panels and the sessions link ask about other periods, so removing
+        // them here would take away the way out of an empty window.
         <PanelEmpty
           title="No sessions in this period."
           description="Widen the time range, or pick another project."
@@ -94,6 +97,11 @@ export function Dashboard({
             <ShapesBar filters={filters} />
           </div>
           <FocusTimeSvg filters={filters} />
+        </>
+      )}
+
+      {!neverIngested ? (
+        <>
           {llm ? <DigestPanel /> : null}
           {llm ? <AskPanel /> : null}
           <section className="flex flex-col gap-3">
@@ -113,7 +121,7 @@ export function Dashboard({
             />
           </section>
         </>
-      )}
+      ) : null}
     </>
   )
 }

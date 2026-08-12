@@ -2,7 +2,7 @@
 // rollup toggle that makes Span's hierarchical-vs-leaf distinction visible.
 import { useParams } from "react-router"
 import { useDateWindow, useProjects } from "@/api/hooks"
-import type { QueryFilter, RollupMode } from "@/api/types"
+import type { ProjectNode, QueryFilter, RollupMode } from "@/api/types"
 import { trail } from "@/lib/project-tree"
 import { Dashboard } from "@/components/panels/dashboard"
 import { PanelError, PanelSkeleton } from "@/components/states"
@@ -10,6 +10,11 @@ import { NotFound } from "@/components/shell/route-error"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useRange, useRollupMode } from "@/lib/url-state"
+
+/** Every leaf under a node — itself when it has no children. */
+function leafIds(node: ProjectNode): string[] {
+  return node.children.length === 0 ? [node.id] : node.children.flatMap(leafIds)
+}
 
 const ROLLUP_HELP =
   "Hierarchical counts include child projects. Leaf-only counts only sessions run directly in leaf directories — the same distinction Span documents for deployment metrics."
@@ -35,11 +40,13 @@ export function ProjectPage() {
   const node = path?.[path.length - 1]
   if (!node) return <NotFound message="Project not found." />
 
-  // Leaf-only means "this directory, not its children": an EQ on the path
-  // instead of the subtree match.
+  // Leaf-only is core's path-tree definition (alg/path-tree.ts): the sum over
+  // LEAF descendants, with an interior node's own sessions excluded. It cannot
+  // be an EQ on this node — interior nodes carry a synthesized id that matches
+  // no projects row, so an EQ there returns nothing at all.
   const filters: QueryFilter[] =
     rollup === "leaf-only"
-      ? [{ field: "project.id", op: "EQ", value: node.id }]
+      ? [{ field: "project.id", op: "IN", value: leafIds(node) }]
       : [{ field: "project.path", op: "DESCENDANT_OF", value: node.path }]
 
   return (

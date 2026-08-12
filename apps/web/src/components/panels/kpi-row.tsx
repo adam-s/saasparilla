@@ -27,6 +27,17 @@ export function KpiRow({ filters }: { filters?: QueryFilter[] }) {
   const current = useMetrics(metrics ? body(window.start, window.end) : null)
   const prior = useMetrics(metrics && previous ? body(previous.start, previous.end) : null)
 
+  // The catalog names the metrics these cards ask for; without it the queries
+  // never run, so its failure has to surface here rather than as four
+  // permanent skeletons.
+  if (slots.error)
+    return (
+      <PanelError
+        error={slots.error}
+        onRetry={slots.refetch}
+        title="Couldn't load the metric catalog"
+      />
+    )
   if (current.isError)
     return (
       <PanelError

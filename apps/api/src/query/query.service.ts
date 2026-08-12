@@ -222,6 +222,13 @@ export class QueryService {
    * intervals are merged per group-day (01-domain.md) and the day coverages
    * are then summed into the requested bucket, so a week's focus time is the
    * sum of its days' merged coverage rather than one merge across the week.
+   *
+   * Sub-day buckets additionally CLIP each interval to its own bucket. A call
+   * belongs to the bucket it started in, which is harmless while a bucket is a
+   * day or longer, but an hour bucket would otherwise report more than 60
+   * minutes of focus in an hour (a 10:55 call running 20 minutes). The tail
+   * past the bucket edge is dropped rather than moved: it belongs to an hour
+   * that may not be in this page's key set at all.
    */
   private async runFocusTime(
     plan: Plan,
@@ -235,8 +242,11 @@ export class QueryService {
       day: string;
       start_ms: string;
       duration_ms: number | null;
+      bucket_start_ms: string | null;
+      bucket_end_ms: string | null;
     }>(sql.text, sql.params);
 
+    const clipToBucket = plan.req.timeDimension.granularity === "hour";
     const byKey = new Map<string, Map<string, Interval[]>>();
     for (const row of res.rows) {
       const key = keyOf({ label: row.grp_label, key: row.grp_key, bucket: row.bucket });
@@ -247,9 +257,14 @@ export class QueryService {
       }
       const start = toNumber(row.start_ms) ?? 0;
       const span = Math.max(toNumber(row.duration_ms) ?? 0, FOCUS_MIN_MS);
+      let end = start + span;
+      if (clipToBucket) {
+        const bucketEnd = toNumber(row.bucket_end_ms);
+        if (bucketEnd !== null) end = Math.min(end, bucketEnd);
+      }
       const list = days.get(row.day);
-      if (list === undefined) days.set(row.day, [[start, start + span]]);
-      else list.push([start, start + span]);
+      if (list === undefined) days.set(row.day, [[start, end]]);
+      else list.push([start, end]);
     }
 
     const target = values.get("focus.time")!;

@@ -19,7 +19,11 @@ export function RangePicker({
       aria-label="Time range"
     >
       {RANGE_KEYS.map((key) => (
-        <ToggleGroupItem key={key} value={key} aria-label={`Last ${rangeLabel(key)}`}>
+        <ToggleGroupItem
+          key={key}
+          value={key}
+          aria-label={key === "all" ? "All time" : `Last ${rangeLabel(key)}`}
+        >
           {rangeLabel(key)}
         </ToggleGroupItem>
       ))}

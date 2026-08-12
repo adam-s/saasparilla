@@ -44,7 +44,7 @@ function buildColumns(range: RangeKey, now: Date) {
         <Tooltip>
           <TooltipTrigger className="flex items-center gap-1.5">
             {info.row.original.active ? (
-              <span className="bg-chart-3 size-2 rounded-full" aria-label="Active session" />
+              <span className="bg-chart-3 size-2 rounded-full" role="img" aria-label="Active session" />
             ) : null}
             <span className="tabular-nums">{formatRelative(info.getValue(), now)}</span>
           </TooltipTrigger>
@@ -138,11 +138,14 @@ export function SessionsTable({
   params,
   sort,
   onSort,
+  onClearFilters,
   infinite = false,
 }: {
   params: SessionsParams
   sort?: string
   onSort?: (next: string) => void
+  /** Given, the empty state offers the way back out of a filtered view. */
+  onClearFilters?: () => void
   infinite?: boolean
 }) {
   const [range] = useRange()
@@ -172,7 +175,15 @@ export function SessionsTable({
       />
     )
   if (rows.length === 0)
-    return <PanelEmpty title="No sessions match." description="Try widening the time range." />
+    return (
+      <PanelEmpty title="No sessions match.">
+        {onClearFilters ? (
+          <Button variant="outline" size="sm" onClick={onClearFilters}>
+            Clear filters
+          </Button>
+        ) : null}
+      </PanelEmpty>
+    )
 
   return (
     <div className="overflow-x-auto rounded-lg border">

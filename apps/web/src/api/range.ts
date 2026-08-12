@@ -43,8 +43,10 @@ export function previousWindow(range: RangeKey, w: DateWindow): DateWindow | nul
   return { start: addDays(w.start, -length), end: addDays(w.start, -1) }
 }
 
-/** Day buckets stay readable up to ~30 points; longer ranges roll up to weeks. */
-export function granularityFor(range: RangeKey): Granularity {
+/** Day buckets stay readable up to ~30 points; longer ranges roll up to weeks.
+ *  Never "hour": that granularity exists for the fixed-window focus heatmap,
+ *  which builds its own grid rather than calling bucketsIn. */
+export function granularityFor(range: RangeKey): Exclude<Granularity, "hour"> {
   return range === "7d" || range === "30d" ? "day" : "week"
 }
 
@@ -53,7 +55,7 @@ export function granularityFor(range: RangeKey): Granularity {
  * the gaps (03-api.md omits empty group×bucket rows). Mirrors Postgres
  * `date_trunc`: weeks start Monday, months on the 1st.
  */
-export function bucketsIn(w: DateWindow, granularity: Granularity): string[] {
+export function bucketsIn(w: DateWindow, granularity: Exclude<Granularity, "hour">): string[] {
   const buckets: string[] = []
   let cursor = truncate(w.start, granularity)
   const last = truncate(w.end, granularity)
@@ -65,7 +67,7 @@ export function bucketsIn(w: DateWindow, granularity: Granularity): string[] {
   return buckets
 }
 
-function truncate(date: string, granularity: Granularity): string {
+function truncate(date: string, granularity: Exclude<Granularity, "hour">): string {
   if (granularity === "day") return date
   const [y, m, d] = date.split("-").map(Number)
   if (granularity === "month") return toDateString(new Date(y, m - 1, 1))
@@ -74,7 +76,7 @@ function truncate(date: string, granularity: Granularity): string {
   return toDateString(new Date(y, m - 1, d - weekday))
 }
 
-function stepFrom(date: string, granularity: Granularity): string {
+function stepFrom(date: string, granularity: Exclude<Granularity, "hour">): string {
   if (granularity === "day") return addDays(date, 1)
   if (granularity === "week") return addDays(date, 7)
   const [y, m] = date.split("-").map(Number)

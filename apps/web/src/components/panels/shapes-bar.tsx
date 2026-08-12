@@ -41,10 +41,15 @@ export function ShapesBar({ filters }: { filters?: QueryFilter[] }) {
     <Card data-slot="shapes-bar">
       <CardHeader>
         <CardTitle>Sessions by shape</CardTitle>
-        <CardDescription>How each conversation went, classified at ingest.</CardDescription>
+        <CardDescription>
+          How each conversation went, classified at ingest.
+          {query.data?.nextCursor != null ? " First page of shapes only." : ""}
+        </CardDescription>
       </CardHeader>
       <CardContent>
-        {query.isPending || slots.isLoading ? (
+        {slots.error ? (
+          <PanelError error={slots.error} onRetry={slots.refetch} />
+        ) : query.isPending || slots.isLoading ? (
           <PanelSkeleton rows={3} />
         ) : query.isError ? (
           <PanelError error={query.error} onRetry={() => void query.refetch()} />

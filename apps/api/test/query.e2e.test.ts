@@ -266,6 +266,17 @@ describe("POST /query — metric semantics", () => {
     ]);
   });
 
+  it("never reports more than an hour of focus in an hour bucket", async () => {
+    const res = await query({
+      metrics: ["focus.time"],
+      groupBy: "project",
+      timeDimension: { granularity: "hour", start: "2026-05-01", end: "2026-05-31" },
+      limit: 500,
+    });
+    const overflowing = res.body.rows.filter((row) => Number(row["focus.time"]) > 3600);
+    expect(overflowing, JSON.stringify(overflowing)).toEqual([]);
+  });
+
   it("percentiles match a sort-based oracle over the same rows", async () => {
     const res = await query({
       metrics: ["session.duration.p50", "session.duration.p90", "turns.per_session.p50"],

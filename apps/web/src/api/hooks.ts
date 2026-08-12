@@ -79,6 +79,21 @@ export function useAsk() {
   return useMutation({ mutationFn: (question: string) => api.ask(question) })
 }
 
+/**
+ * When the newest session last had activity — the number the sidebar's
+ * freshness line reports. It has to come from the server: timing the tab's own
+ * uptime would call a six-hour-old ingest "synced 0s ago".
+ */
+export function useLatestActivity(pollMs: number) {
+  return useQuery({
+    queryKey: ["latest-activity"],
+    queryFn: () => api.sessions({ sort: "-started_at", limit: 1 }),
+    refetchInterval: pollMs,
+    staleTime: 0,
+    select: (r) => r.sessions[0]?.endedAt ?? r.sessions[0]?.startedAt ?? null,
+  })
+}
+
 /** Oldest session's date, for the "All" range. One row, cached for the session. */
 export function useEarliestDate(enabled: boolean) {
   return useQuery({

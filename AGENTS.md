@@ -34,7 +34,7 @@ works but can't be re-derived at a whiteboard has failed its purpose.
 - **Third-party contracts are researched, never imagined.** Span's real API
   shapes are documented in `~/Projects/span/temp/` — check there before inventing
   a field name.
-- **Limit .ts file size to 500 lines max.** TypeScript files need to be refactored if they go past 500 lines. More files with organized nested folder structure is better than large files.
+- **Limit .ts file size to 500 lines max.** TypeScript files need to be refactored if they go past 500 lines. More files with organized nested folder structure is better than large files. The one exemption is vendored registry output (`apps/*/src/components/ui/**`, e.g. shadcn's 705-line `sidebar.tsx`): `shadcn add` re-clobbers it, so splitting it would be undone. Nothing we author lives there.
 
 ## Layout
 

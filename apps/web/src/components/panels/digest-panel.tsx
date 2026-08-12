@@ -30,10 +30,11 @@ export function DigestPanel() {
         ) : query.isError ? (
           <PanelError error={query.error} onRetry={() => void query.refetch()} />
         ) : !digest ? (
-          <PanelEmpty
-            title="No digest yet"
-            description="It generates Monday mornings, or run `pnpm digest`."
-          />
+          <PanelEmpty title="No digest yet — it generates Monday mornings.">
+            <p className="text-muted-foreground text-sm">
+              Or run <code>pnpm digest</code>.
+            </p>
+          </PanelEmpty>
         ) : (
           <div className="flex flex-col gap-3 text-sm leading-relaxed">
             <Markdown>{digest.bodyMd}</Markdown>

@@ -74,7 +74,9 @@ export function FocusTimeSvg({ filters }: { filters?: QueryFilter[] }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {query.isPending || slots.isLoading ? (
+        {slots.error ? (
+          <PanelError error={slots.error} onRetry={slots.refetch} />
+        ) : query.isPending || slots.isLoading ? (
           <PanelSkeleton rows={5} />
         ) : query.isError ? (
           <PanelError error={query.error} onRetry={() => void query.refetch()} />
@@ -132,6 +134,7 @@ export function FocusTimeSvg({ filters }: { filters?: QueryFilter[] }) {
                   x={LABEL_W + hour * (CELL + GAP)}
                   y={height - 4}
                   className="fill-muted-foreground text-xs"
+                  aria-hidden="true"
                 >
                   {String(hour).padStart(2, "0")}:00
                 </text>

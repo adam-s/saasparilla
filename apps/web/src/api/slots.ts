@@ -34,7 +34,9 @@ export interface SlotResolver {
 
 export function useSlots(): SlotResolver {
   const catalog = useCatalog()
-  const { data } = catalog
+  // Destructured so the memo depends on values, not on the query result object
+  // — that object is a new identity every render, which memoizes nothing.
+  const { data, isLoading, error, refetch } = catalog
 
   return useMemo(() => {
     const byId = new Map((data?.metrics ?? []).map((m) => [m.id, m]))
@@ -50,11 +52,11 @@ export function useSlots(): SlotResolver {
         const metricId = id(slot)
         return metricId === undefined ? undefined : byId.get(metricId)
       },
-      isLoading: catalog.isLoading,
-      error: catalog.error,
-      refetch: () => void catalog.refetch(),
+      isLoading,
+      error,
+      refetch: () => void refetch(),
     }
-  }, [data, catalog])
+  }, [data, isLoading, error, refetch])
 }
 
 /** Reads a metric value out of a /query row without knowing the metric id. */

@@ -1,17 +1,25 @@
 // The shell every route renders inside: sidebar + header (title, range picker,
 // theme toggle) + the route outlet. The shell never depends on route data, so
 // killing the API leaves navigation working.
-import { Outlet } from "react-router"
+import { Navigate, Outlet, useLocation, useSearchParams } from "react-router"
 import { RangePicker } from "@/components/shell/range-picker"
 import { AppSidebar } from "@/components/shell/app-sidebar"
 import { PageTitle } from "@/components/shell/page-title"
 import { ThemeToggle } from "@/components/shell/theme-toggle"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
-import { useRange } from "@/lib/url-state"
+import { useRange, withRange } from "@/lib/url-state"
 
 export function AppLayout() {
   const [range, setRange] = useRange()
+  const [searchParams] = useSearchParams()
+  const location = useLocation()
+
+  // 04-web-app.md: the range is in the URL on every route. A freshly opened "/"
+  // carries none, so redirect once to the same route with the default written
+  // in — declaratively, and `replace` so Back still leaves the app.
+  if (!searchParams.has("range"))
+    return <Navigate to={withRange(`${location.pathname}${location.search}`, range)} replace />
 
   return (
     <SidebarProvider>

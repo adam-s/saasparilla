@@ -2,7 +2,6 @@
 // Every filter is a URL param, so a filtered view is a shareable link.
 import { useEffect, useState } from "react"
 import { useSearchParams } from "react-router"
-import { formatCompact } from "core"
 import { useDateWindow, useMetrics } from "@/api/hooks"
 import { SLOT, useSlots, valueOf } from "@/api/slots"
 import type { QueryFilter } from "@/api/types"
@@ -93,6 +92,15 @@ export function SessionsPage() {
 
   const total = valueOf(count.data?.rows[0], countMetric)
   const hasFilters = Boolean(shape || model || q)
+  const clearFilters = () =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        for (const key of ["shape", "model", "q"]) next.delete(key)
+        return next
+      },
+      { replace: true }
+    )
 
   return (
     <>
@@ -131,26 +139,19 @@ export function SessionsPage() {
           </SelectContent>
         </Select>
         {hasFilters ? (
-          <Button
-            variant="ghost"
-            onClick={() =>
-              setParams(
-                (current) => {
-                  const next = new URLSearchParams(current)
-                  for (const key of ["shape", "model", "q"]) next.delete(key)
-                  return next
-                },
-                { replace: true }
-              )
-            }
-          >
+          <Button variant="ghost" onClick={clearFilters}>
             Clear filters
           </Button>
         ) : null}
         <p className="text-muted-foreground ml-auto text-sm tabular-nums">
-          {/* The title search is a SQL LIKE on the list endpoint; /query has no
+          {/* A row count is an exact quantity, so it is never compacted. The
+              title search is a SQL LIKE on the list endpoint and /query has no
               equivalent filter, so the caption drops the total while searching. */}
-          {q ? "filtered by title" : `${formatCompact(total)} sessions`}
+          {q
+            ? "filtered by title"
+            : total === null
+              ? "counting…"
+              : `${total.toLocaleString()} sessions`}
         </p>
       </div>
 
@@ -166,6 +167,7 @@ export function SessionsPage() {
         }}
         sort={sort}
         onSort={(next) => set("sort", next)}
+        onClearFilters={hasFilters ? clearFilters : undefined}
         infinite
       />
     </>

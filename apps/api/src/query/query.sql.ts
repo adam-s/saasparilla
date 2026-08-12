@@ -116,11 +116,28 @@ function whereClauses(source: MetricSource, plan: Plan, p: Params): string[] {
 
 /** Columns each source's base CTE must expose for the aggregates below. */
 function baseColumns(source: MetricSource, plan: Plan, p: Params): string {
-  return source === "sessions"
-    ? `s.input_tokens, s.output_tokens, s.cache_read_tokens, s.est_cost_usd, s.turn_count,
-       s.started_at, s.ended_at`
-    : `tc.is_error, tc.duration_ms, extract(epoch from tc.started_at) * 1000 as start_ms,
-       to_char(date_trunc('day', tc.started_at at time zone ${p.add(plan.tz)}), 'YYYY-MM-DD') as day`;
+  if (source === "sessions")
+    return `s.input_tokens, s.output_tokens, s.cache_read_tokens, s.est_cost_usd, s.turn_count,
+       s.started_at, s.ended_at`;
+  return `tc.is_error, tc.duration_ms, extract(epoch from tc.started_at) * 1000 as start_ms,
+       to_char(date_trunc('day', tc.started_at at time zone ${p.add(plan.tz)}), 'YYYY-MM-DD') as day,
+       ${bucketBounds(plan, p)}`;
+}
+
+/**
+ * The bucket's own window as epoch ms, so focus.time can clip an interval that
+ * runs past the end of its bucket. Built in SQL because only Postgres knows how
+ * `date_trunc` landed in this timezone; the round trip through `at time zone`
+ * converts the local bucket edge back to an instant, DST included.
+ */
+function bucketBounds(plan: Plan, p: Params): string {
+  const granularity = plan.req.timeDimension.granularity;
+  if (granularity === null) return `null::float8 as bucket_start_ms, null::float8 as bucket_end_ms`;
+  const local = (tz: string) => `date_trunc('${granularity}', tc.started_at at time zone ${tz})`;
+  return (
+    `extract(epoch from (${local(p.add(plan.tz))} at time zone ${p.add(plan.tz)})) * 1000 as bucket_start_ms, ` +
+    `extract(epoch from ((${local(p.add(plan.tz))} + interval '1 ${granularity}') at time zone ${p.add(plan.tz)})) * 1000 as bucket_end_ms`
+  );
 }
 
 function baseCte(source: MetricSource, plan: Plan, p: Params): string {
@@ -210,7 +227,8 @@ export function focusQuery(plan: Plan): Sql {
   const bounds = keysetWhere(plan, p);
   return {
     text: `with base as (${cte})
-           select grp_label, grp_key, bucket, day, start_ms, duration_ms from base
+           select grp_label, grp_key, bucket, day, start_ms, duration_ms,
+                  bucket_start_ms, bucket_end_ms from base
            ${bounds.length > 0 ? `where ${bounds.join(" and ")}` : ""}`,
     params: p.values,
   };

@@ -77,9 +77,12 @@ export function TokensChart({ filters }: { filters?: QueryFilter[] }) {
   const totals = data.map((d) => d.output + d.input + d.cacheRead)
   const hasData = totals.some((t) => t > 0)
   const cadence = { hour: "hourly", day: "daily", week: "weekly", month: "monthly" }[granularity]
+  // Seeding the reduction with 0 would report a minimum of 0 for every series
+  // that never dips there; the summary only renders when hasData, so the
+  // spread has at least one element.
   const summary = `Tokens over time: ${data.length} ${cadence} values from ${formatCompact(
-    Math.min(...totals, 0)
-  )} to ${formatCompact(Math.max(...totals, 0))}`
+    hasData ? Math.min(...totals) : 0
+  )} to ${formatCompact(hasData ? Math.max(...totals) : 0)}`
 
   return (
     <Card data-slot="tokens-chart">
@@ -90,7 +93,9 @@ export function TokensChart({ filters }: { filters?: QueryFilter[] }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {query.isPending || slots.isLoading ? (
+        {slots.error ? (
+          <PanelError error={slots.error} onRetry={slots.refetch} />
+        ) : query.isPending || slots.isLoading ? (
           <PanelSkeleton rows={6} />
         ) : query.isError ? (
           <PanelError error={query.error} onRetry={() => void query.refetch()} />

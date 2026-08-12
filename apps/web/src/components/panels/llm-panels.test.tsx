@@ -51,7 +51,7 @@ describe("DigestPanel", () => {
   it("explains how to get one when no digest exists yet", async () => {
     stubApi({ "/digest/latest": { body: { digest: null } } })
     renderWithProviders(<DigestPanel />)
-    expect(await screen.findByText("No digest yet")).toBeInTheDocument()
+    expect(await screen.findByText(/No digest yet/)).toBeInTheDocument()
     expect(screen.getByText(/pnpm digest/)).toBeInTheDocument()
   })
 })

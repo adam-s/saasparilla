@@ -22,16 +22,20 @@ import {
 interface CompressedNode {
   node: ProjectNode
   label: string
+  /** Paths this one row now stands for, ancestors included. */
+  merged: string[]
 }
 
 function compress(node: ProjectNode): CompressedNode {
   let current = node
   const parts = [node.name]
+  const merged = [node.path]
   while (current.children.length === 1 && current.children[0].sessions === current.sessions) {
     current = current.children[0]
     parts.push(current.name)
+    merged.push(current.path)
   }
-  return { node: current, label: parts.join("/") }
+  return { node: current, label: parts.join("/"), merged }
 }
 
 function containsPath(node: ProjectNode, path: string): boolean {
@@ -49,8 +53,10 @@ function TreeNode({
   range: RangeKey
   depth: number
 }) {
-  const { node: target, label } = compress(node)
-  const isActive = activePath === target.path
+  const { node: target, label, merged } = compress(node)
+  // A compressed row stands in for its whole chain, so arriving at any node in
+  // that chain (via a breadcrumb, say) still highlights the row that leads there.
+  const isActive = activePath !== null && merged.includes(activePath)
   const onActiveBranch = activePath !== null && containsPath(target, activePath)
 
   const button = (

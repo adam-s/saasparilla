@@ -74,15 +74,30 @@ async function openPage(context) {
   return { page, errors };
 }
 
+/** @returns false when skeletons never cleared — a stuck panel, not a slow one. */
 async function settle(page) {
   // Panels resolve through TanStack Query, so "no skeletons left" is the signal.
-  await page
-    .waitForFunction(() => document.querySelectorAll('[data-slot="panel-skeleton"]').length === 0, {
-      timeout: 20_000,
-    })
-    .catch(() => {});
+  const cleared = await page
+    .waitForFunction(
+      () =>
+        document.querySelectorAll('[data-slot="panel-skeleton"], [data-slot="skeleton"]').length ===
+        0,
+      { timeout: 20_000 }
+    )
+    .then(() => true)
+    .catch(() => false);
   await page.waitForTimeout(400);
+  return cleared;
 }
+
+/** The panels each route must actually have rendered, by data-slot. */
+const ROUTE_PANELS = {
+  Overview: ["metric-card", "tokens-chart", "top-tools", "shapes-bar", "focus-heatmap"],
+  Sessions: [],
+  Project: ["metric-card", "tokens-chart", "top-tools", "shapes-bar", "focus-heatmap"],
+  Session: ["timeline"],
+  "Unknown route": [],
+};
 
 async function run() {
   const browser = await chromium.launch();
@@ -107,17 +122,55 @@ async function run() {
   for (const [path, label] of routes) {
     const { page, errors } = await openPage(context);
     await page.goto(`${WEB}${path}`, { waitUntil: "domcontentloaded" });
-    await settle(page);
+    const cleared = await settle(page);
 
     const nav = await page.locator('[data-sidebar="sidebar"]').count();
     const main = await page.locator('[data-slot="page-content"]').innerText();
     record(`${label} renders with the shell`, nav > 0 && main.trim().length > 0);
+
+    // Headings alone are not a rendered page: name the panels that must exist,
+    // and require every skeleton to have resolved. A panel stuck loading (an
+    // unfilled metric slot, say) used to pass this route check.
+    const missing = [];
+    for (const slot of ROUTE_PANELS[label] ?? [])
+      if ((await page.locator(`[data-slot="${slot}"]`).count()) === 0) missing.push(slot);
+    record(
+      `${label} rendered every panel it owes`,
+      missing.length === 0 && cleared,
+      [missing.length ? `missing: ${missing.join(", ")}` : "", cleared ? "" : "skeletons never cleared"]
+        .filter(Boolean)
+        .join(" · ")
+    );
+
     record(`${label} has no console errors`, errors.length === 0, errors.slice(0, 2).join(" | "));
 
     const raw = await page.evaluate(() =>
       [...document.querySelectorAll("[class]")].map((el) => el.getAttribute("class")).join(" ")
     );
     record(`${label} uses tokens, not raw palette colors`, !RAW_COLOR_CLASS.test(raw), (raw.match(RAW_COLOR_CLASS) ?? [])[0] ?? "");
+
+    // 06-verification.md asks for COMPUTED styles: a class-name grep cannot see
+    // an inline hex, a dependency's stylesheet, or a raw color in index.css.
+    const rogue = await page.evaluate(() => {
+      const props = ["color", "background-color", "border-top-color", "fill"];
+      const seen = new Set();
+      for (const el of document.querySelectorAll("*")) {
+        const style = getComputedStyle(el);
+        for (const prop of props) {
+          const value = style.getPropertyValue(prop);
+          // The theme is OKLCH throughout; anything that resolves to rgb() with
+          // a non-grey, non-transparent value came from a raw literal.
+          const match = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(value);
+          if (!match) continue;
+          const [r, g, b] = [Number(match[1]), Number(match[2]), Number(match[3])];
+          if (r === g && g === b) continue; // greys: browser defaults
+          if (value.includes("rgba(0, 0, 0, 0)")) continue;
+          seen.add(`${el.tagName.toLowerCase()} ${prop}: ${value}`);
+        }
+      }
+      return [...seen];
+    });
+    record(`${label} computes every color from a theme token`, rogue.length === 0, rogue.slice(0, 3).join(" | "));
     await page.close();
   }
 
@@ -130,6 +183,13 @@ async function run() {
       await route.continue();
     });
     await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded" });
+    // Wait for the first skeleton rather than sampling instantly: the app parses
+    // and redirects to ?range= before any panel mounts.
+    await page
+      .locator('[data-slot="panel-skeleton"], [data-slot="skeleton"]')
+      .first()
+      .waitFor({ timeout: 10_000 })
+      .catch(() => {});
     const skeletons = await page.locator('[data-slot="panel-skeleton"], [data-slot="skeleton"]').count();
     record("loading state renders skeletons", skeletons > 0, `${skeletons} skeletons`);
     await page.unroute(isApiCall);
@@ -149,7 +209,16 @@ async function run() {
       .catch(() => {});
     const alerts = await page.locator('[data-slot="panel-error"]').count();
     const navAlive = await page.locator('[data-sidebar="sidebar"]').count();
-    record("API down renders error states, shell survives", alerts > 0 && navAlive > 0, `${alerts} panel errors`);
+    // Not "> 0": with the API down NOTHING may still be spinning, or a panel is
+    // silently stuck (which is exactly how five dead panels once passed here).
+    const stuck = await page
+      .locator('[data-slot="panel-skeleton"], [data-slot="skeleton"]')
+      .count();
+    record(
+      "API down renders error states, shell survives",
+      alerts > 0 && navAlive > 0 && stuck === 0,
+      `${alerts} panel errors, ${stuck} still loading`
+    );
     await page.close();
   }
 
@@ -193,7 +262,7 @@ async function run() {
       const sessions = await page
         .locator('[data-slot="page-content"]')
         .innerText()
-        .then((text) => (text.match(/([\d.]+[KMB]?) sessions/) ?? [])[1] ?? "?");
+        .then((text) => (text.match(/([\d,]+) sessions/) ?? [])[1] ?? "?");
       await page.close();
       return { rows, nodes, sessions };
     };
@@ -206,6 +275,151 @@ async function run() {
       `DOM stays pagination-bound (${small.sessions}→${all.sessions} stored sessions, ` +
         `${small.rows}→${all.rows} rows, node ratio ${ratio.toFixed(2)} ≤ ${budget})`,
       ratio <= budget
+    );
+  }
+
+  // --- accessibility -------------------------------------------------------
+  // 04-web-app.md §Accessibility, which nothing asserted before: real table
+  // semantics, a summarizing aria-label on every chart, numbers in tabular
+  // figures, and no interactive element that Tab cannot reach.
+  {
+    const { page } = await openPage(context);
+    await page.goto(`${WEB}/sessions`, { waitUntil: "domcontentloaded" });
+    await page.locator("tbody tr").first().waitFor({ timeout: 30_000 });
+
+    const table = await page.evaluate(() => ({
+      tables: document.querySelectorAll("table").length,
+      headers: document.querySelectorAll("th").length,
+      cells: document.querySelectorAll("td").length,
+      // The figures live in the cell's own span, so measure whichever element
+      // actually holds the digits.
+      numericTabular: [...document.querySelectorAll("td")]
+        .filter((cell) => /^[\d.,~$–%KMB\s]+$/.test(cell.textContent ?? ""))
+        .every((cell) => {
+          const holder = cell.firstElementChild ?? cell;
+          return getComputedStyle(holder).fontVariantNumeric.includes("tabular-nums");
+        }),
+    }));
+    record(
+      `sessions table uses real table semantics (${table.headers} th, ${table.cells} td)`,
+      table.tables === 1 && table.headers > 0 && table.cells > 0
+    );
+    record("numeric cells use tabular figures", table.numericTabular);
+
+    // Tabbed for real rather than read off tabIndex: Radix assigns roving
+    // tabindex lazily, so a static snapshot calls the range picker unreachable
+    // when Tab lands on it at #16. Each of these is a control the page is
+    // useless without.
+    const WANTED = [
+      ["nav", /^Overview$/],
+      ["project tree", /Toggle /],
+      ["range picker", /Last (7d|30d|90d)|All time/],
+      ["theme toggle", /^Theme:/],
+      ["title search", /Search session titles/],
+      ["shape filter", /Filter by shape/],
+      ["column sort", /^Sort by /],
+      ["session link", /./],
+    ];
+    const focused = [];
+    for (let i = 0; i < 60; i += 1) {
+      await page.keyboard.press("Tab");
+      focused.push(
+        await page.evaluate(() => {
+          const el = document.activeElement;
+          return (el?.getAttribute("aria-label") ?? el?.textContent ?? el?.tagName ?? "").trim();
+        })
+      );
+    }
+    const unreached = WANTED.filter(([, re]) => !focused.some((label) => re.test(label))).map(
+      ([name]) => name
+    );
+    const positive = await page.evaluate(
+      () => [...document.querySelectorAll("[tabindex]")].filter((el) => el.tabIndex > 0).length
+    );
+    record(
+      `every control is keyboard reachable (${new Set(focused).size} stops in 60 tabs)`,
+      unreached.length === 0 && positive === 0,
+      [unreached.length ? `never focused: ${unreached.join(", ")}` : "", positive ? `${positive} positive tabindex` : ""]
+        .filter(Boolean)
+        .join(" · ")
+    );
+    await page.close();
+  }
+
+  {
+    const { page } = await openPage(context);
+    await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded" });
+    await settle(page);
+    const labels = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-slot="tokens-chart"], [data-slot="focus-heatmap"]')].map(
+        (panel) => panel.querySelector("[aria-label]")?.getAttribute("aria-label") ?? ""
+      )
+    );
+    record(
+      "charts carry a label that summarizes their data",
+      labels.length === 2 && labels.every((label) => /\d/.test(label) && label.length > 20),
+      labels.join(" | ").slice(0, 120)
+    );
+    await page.close();
+  }
+
+  // --- rollup toggle -------------------------------------------------------
+  // The project page's panels must agree with the API's own leaf-only rollup.
+  // Nothing exercised ?rollup= before, and the mode was returning zero rows for
+  // every interior node — the sidebar said 138, the dashboard said "–".
+  {
+    const today = new Date().toISOString().slice(0, 10);
+    const start = new Date(Date.now() - 29 * 86_400_000).toISOString().slice(0, 10);
+    const tree = await fetch(
+      `${API}/metadata/projects?mode=leaf-only&start=${start}&end=${today}`
+    ).then((r) => r.json());
+
+    // An interior node with a small enough count that the compact format is
+    // the exact number.
+    let target = null;
+    const walk = (nodes) => {
+      for (const node of nodes) {
+        if (node.children.length > 0 && node.sessions > 0 && node.sessions < 1000 && !target)
+          target = node;
+        walk(node.children);
+      }
+    };
+    walk(tree.tree ?? []);
+
+    if (!target) {
+      record("leaf-only rollup agrees with the API", true, "skipped: no interior node in range");
+    } else {
+      const { page } = await openPage(context);
+      await page.goto(`${WEB}/p/${encodeURIComponent(target.id)}?range=30d&rollup=leaf-only`, {
+        waitUntil: "domcontentloaded",
+      });
+      await settle(page);
+      const cards = await page.locator('[data-slot="metric-card"]').allInnerTexts();
+      const sessionsCard = cards.find((text) => text.includes("Sessions")) ?? "";
+      const shown = (sessionsCard.match(/\n(\S+)\n?/g) ?? []).join(" ");
+      record(
+        `leaf-only rollup agrees with the API (${target.name}: tree says ${target.sessions})`,
+        shown.includes(String(target.sessions)),
+        `card read: ${sessionsCard.replace(/\n+/g, " ").trim()}`
+      );
+      await page.close();
+    }
+  }
+
+  // --- slot coverage -------------------------------------------------------
+  // Enumerated from the web's own SLOT map, not hand-listed: a slot added there
+  // but missing from the server would otherwise show up as a panel that loads
+  // forever (build-protocol.md: enumerate "every X" from the source of truth).
+  {
+    const source = await readFile(new URL("../apps/web/src/api/slots.ts", import.meta.url), "utf8");
+    const block = source.slice(source.indexOf("export const SLOT"), source.indexOf("} as const"));
+    const wanted = [...block.matchAll(/:\s*"([^"]+)"/g)].map((m) => m[1]);
+    const roles = await fetch(`${API}/metadata/metrics`).then((r) => r.json());
+    const missing = wanted.filter((slot) => !(slot in (roles.roles ?? {})));
+    record(
+      `the API fills every dashboard slot the web asks for (${wanted.length} slots)`,
+      wanted.length > 0 && missing.length === 0,
+      missing.join(", ")
     );
   }
 
