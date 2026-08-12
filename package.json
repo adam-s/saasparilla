@@ -10,6 +10,9 @@
     "seed": "node --experimental-strip-types tools/seed.ts",
     "ingest": "pnpm --filter api ingest",
     "ui-spec": "node scripts/ui-spec.mjs",
+    "obs:up": "node scripts/obs.mjs up",
+    "obs:down": "node scripts/obs.mjs down",
+    "obs:status": "node scripts/obs.mjs status",
     "gates": "node scripts/gates.mjs status",
     "harness:assert": "node scripts/assert-harness.mjs"
   },

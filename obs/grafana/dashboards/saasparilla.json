@@ -1,0 +1,256 @@
+{
+  "uid": "saasparilla",
+  "title": "saasparilla · api",
+  "description": "Provisioned read-only mirror of the hand-built obs-admin sections 1-4 (product/05-obs-admin.md). Edit this file in git; the UI cannot change it.",
+  "tags": ["saasparilla"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Requests/s",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps", "decimals": 2 }, "overrides": [] },
+      "targets": [{ "refId": "A", "expr": "sum(rate(http_requests_total[1m]))" }]
+    },
+    {
+      "type": "stat",
+      "title": "Error rate (5xx)",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 3,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 0.0001 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m])) / sum(rate(http_requests_total[5m]))"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "p95 latency",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 3 }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Ingest lag",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 120 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [{ "refId": "A", "expr": "ingest_lag_seconds" }]
+    },
+    {
+      "type": "stat",
+      "title": "Cache hit ratio",
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 2 }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(query_cache_hits_total[5m])) / (sum(rate(query_cache_hits_total[5m])) + sum(rate(query_cache_misses_total[5m])))"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Event-loop lag p99",
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 4,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 0.1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [{ "refId": "A", "expr": "nodejs_eventloop_lag_p99_seconds" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Request latency (p50 / p95 / p99)",
+      "gridPos": { "h": 8, "w": 16, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "p50",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "p95",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))"
+        },
+        {
+          "refId": "C",
+          "legendFormat": "p99",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Rejected: 429 vs 5xx",
+      "description": "429s are correct behaviour under load; 5xx never is (budget api.error_rate_5xx = 0).",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "legendFormat": "429/s", "expr": "sum(rate(rate_limited_total[5m]))" },
+        {
+          "refId": "B",
+          "legendFormat": "5xx/s",
+          "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m]))"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "BullMQ queues",
+      "description": "failed > 0 anywhere is a red state — the demo script must end at zero.",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "legendFormat": "{{queue}} waiting", "expr": "bullmq_jobs_waiting" },
+        { "refId": "B", "legendFormat": "{{queue}} active", "expr": "bullmq_jobs_active" },
+        { "refId": "C", "legendFormat": "{{queue}} failed", "expr": "bullmq_jobs_failed" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Kafka lag / DLT depth",
+      "description": "Empty until the M6 pipeline exists — no series is the honest state, not zero.",
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "legendFormat": "lag {{topic}}", "expr": "kafka_consumer_lag" },
+        { "refId": "B", "legendFormat": "dlt depth", "expr": "dlt_depth" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Scrubber redactions/s",
+      "description": "The privacy pipeline visibly working; zero is the healthy norm.",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "{{secret_type}}",
+          "expr": "sum by (secret_type) (rate(scrubber_redactions_total[5m]))"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Postgres pool",
+      "gridPos": { "h": 7, "w": 6, "x": 0, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "legendFormat": "total", "expr": "pg_pool_total" },
+        { "refId": "B", "legendFormat": "idle", "expr": "pg_pool_idle" },
+        { "refId": "C", "legendFormat": "waiting", "expr": "pg_pool_waiting" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Process memory",
+      "gridPos": { "h": 7, "w": 6, "x": 6, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "legendFormat": "rss", "expr": "process_resident_memory_bytes" },
+        { "refId": "B", "legendFormat": "heap used", "expr": "nodejs_heap_size_used_bytes" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Ingest",
+      "description": "A rising unrecognized-records line means Claude Code schema drift — re-verify IMPLEMENTATION §2.1.",
+      "gridPos": { "h": 7, "w": 6, "x": 12, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "sessions upserted/s",
+          "expr": "rate(ingest_sessions_upserted_total[5m])"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "unrecognized {{record_type}}",
+          "expr": "ingest_unrecognized_records_total"
+        },
+        {
+          "refId": "C",
+          "legendFormat": "sweep p95 (s)",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ingest_scan_duration_seconds_bucket[5m])))"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Events",
+      "description": "deduped/s tracking received/s means a producer is redelivering — idempotency working, and worth knowing about.",
+      "gridPos": { "h": 7, "w": 6, "x": 18, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "received {{type}}",
+          "expr": "sum by (type) (rate(events_received_total[5m]))"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "deduped",
+          "expr": "sum(rate(events_deduped_total[5m]))"
+        }
+      ]
+    }
+  ]
+}

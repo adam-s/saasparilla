@@ -5,31 +5,18 @@
 import { Controller, Get, Logger } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { ApiError } from "./common/errors.ts";
+import { findUpOrThrow } from "./common/find-up.ts";
 
 /**
- * Walk up from the working directory looking for perf/budgets.json — the API
- * starts from `apps/api` in dev and from an image root in a container, so a
- * fixed relative depth would be right in exactly one of them.
- * `PERF_BUDGETS_PATH` wins when the file lives outside the tree entirely.
+ * `PERF_BUDGETS_PATH` wins when the file lives outside the tree entirely;
+ * otherwise the file is found by walking up (see find-up.ts for why).
  */
 export function findBudgetsFile(startDir: string = process.cwd()): string {
   const override = process.env["PERF_BUDGETS_PATH"];
   if (override !== undefined && override !== "") return override;
-  let dir = startDir;
-  for (let i = 0; i < 8; i++) {
-    const candidate = join(dir, "perf", "budgets.json");
-    try {
-      readFileSync(candidate);
-      return candidate;
-    } catch {
-      const parent = dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
-  }
-  throw new Error("perf/budgets.json not found above " + startDir);
+  return findUpOrThrow(join("perf", "budgets.json"), startDir);
 }
 
 @ApiTags("ops")

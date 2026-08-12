@@ -1,0 +1,15 @@
+# One provisioned dashboard, read-only in the UI: the file in git is the only
+# way to change it, which is the point being demonstrated.
+apiVersion: 1
+
+providers:
+  - name: saasparilla
+    orgId: 1
+    folder: ""
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

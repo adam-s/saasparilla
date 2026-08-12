@@ -1,0 +1,13 @@
+# Dashboards-as-code: the datasource has a FIXED uid so the committed
+# dashboard JSON can reference it without a per-install lookup.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 15s

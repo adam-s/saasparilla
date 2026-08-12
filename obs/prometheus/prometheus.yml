@@ -1,0 +1,27 @@
+# Prometheus scrape config for the "obs" compose project.
+#
+# Isolation is structural: Prometheus PULLS from the app's /metrics, so the app
+# has no dependency on this stack at all — obs down means lost samples, never a
+# broken app. That is the whole integration contract (observability.md §1).
+#
+# The API runs on the HOST during development (`pnpm dev`), so the target is
+# host.docker.internal, resolved on Linux/CI through the host-gateway entry in
+# docker-compose.yml. When the API is containerised (phase 10) it joins the
+# shared `saas-obs` network and the target becomes `api:3001` — the config
+# changes, nothing else does.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  external_labels:
+    stack: saasparilla
+
+scrape_configs:
+  - job_name: api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:3001"]
+        labels:
+          service: api
+  # The Python scrubber exports its own /metrics and gets a job here in M6.
+  # A target that is listed but permanently down would break the obs-verify
+  # audit ("every target up"), so it is added with the service, not before it.

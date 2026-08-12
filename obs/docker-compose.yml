@@ -1,0 +1,56 @@
+# The observability stack — its own compose project, its own lifecycle
+# (`pnpm obs:up` / `pnpm obs:down`), sharing only the `saas-obs` network with
+# the app. Killing this stack must change nothing about the SaaS app; that is
+# the M5 acceptance criterion, not an aspiration.
+name: obs
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.13.2
+    ports: ["9090:9090"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # a laptop-sized TSDB: long enough for a stress run and a demo, short
+      # enough that nobody ever thinks about disk
+      - --storage.tsdb.retention.time=24h
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    # lets the container reach an API running on the host, on Linux too
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [saas-obs]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.1.3
+    ports: ["3009:3000"]
+    environment:
+      # No auth: this is a local, read-only counterpart to the hand-built
+      # dashboard. Nothing here is reachable off the machine.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      # Viewer, not Admin: the dashboard is provisioned from git and nothing in
+      # the UI should look editable, let alone be
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_USERS_DEFAULT_THEME: dark
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 5s
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    depends_on: [prometheus]
+    networks: [saas-obs]
+    restart: unless-stopped
+
+volumes:
+  promdata: {}
+  grafanadata: {}
+
+networks:
+  # Created by the app stack (docker-compose.yml names its default network
+  # `saas-obs`) or idempotently by scripts/obs.mjs — so the obs stack can come
+  # up with the app stack down, but never the other way round.
+  saas-obs:
+    external: true

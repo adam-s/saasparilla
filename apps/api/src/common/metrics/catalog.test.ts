@@ -2,27 +2,14 @@
 // the code, so this test enumerates BOTH sources of truth and compares them:
 // the §2 table parsed out of docs/observability.md, and the prom-client
 // registry itself. Adding a metric to one place alone fails here.
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { findUpOrThrow } from "../find-up.ts";
 import { METRIC_CATALOG, liveApiMetrics, type CatalogEntry } from "./catalog.ts";
 import { registry } from "./registry.ts";
 
-/** Walks up from the working directory: this file is compiled as CommonJS, so
- * neither import.meta nor a fixed relative depth is dependable here. */
-function findDoc(): string {
-  let dir = process.cwd();
-  for (let i = 0; i < 8; i++) {
-    const candidate = join(dir, "docs", "observability.md");
-    if (existsSync(candidate)) return candidate;
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  throw new Error(`docs/observability.md not found above ${process.cwd()}`);
-}
-
-const DOC = findDoc();
+const DOC = findUpOrThrow(join("docs", "observability.md"));
 
 interface DocRow {
   names: string[];

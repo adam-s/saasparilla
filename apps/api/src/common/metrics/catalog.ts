@@ -22,6 +22,12 @@ export interface CatalogEntry {
   /** `pending` entries carry the milestone that will produce them. */
   status: "live" | "pending";
   pendingUntil?: "M6" | "M8";
+  /**
+   * Sibling series a dashboard may watch INSTEAD of this name — prom-client's
+   * event-loop family exports the summary as `_p99_seconds`, and a panel
+   * charting the p99 is watching this metric by any sane reading.
+   */
+  alias?: string[];
 }
 
 export const METRIC_CATALOG: CatalogEntry[] = [
@@ -48,7 +54,14 @@ export const METRIC_CATALOG: CatalogEntry[] = [
   { name: "llm_requests_total", type: "counter", labels: ["feature"], owner: "api", status: "pending", pendingUntil: "M8" },
   { name: "llm_tokens_total", type: "counter", labels: ["feature"], owner: "api", status: "pending", pendingUntil: "M8" },
   // prom-client's collectDefaultMetrics family; only the one §2 names is listed
-  { name: "nodejs_eventloop_lag_seconds", type: "gauge", labels: [], owner: "api", status: "live" },
+  {
+    name: "nodejs_eventloop_lag_seconds",
+    type: "gauge",
+    labels: [],
+    owner: "api",
+    status: "live",
+    alias: ["nodejs_eventloop_lag_p99_seconds"],
+  },
 ];
 
 /** Entries this API process must expose at /metrics right now. */
