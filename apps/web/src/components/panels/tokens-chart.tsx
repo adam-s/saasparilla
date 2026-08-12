@@ -76,7 +76,8 @@ export function TokensChart({ filters }: { filters?: QueryFilter[] }) {
 
   const totals = data.map((d) => d.output + d.input + d.cacheRead)
   const hasData = totals.some((t) => t > 0)
-  const summary = `Tokens over time: ${data.length} ${granularity}ly values from ${formatCompact(
+  const cadence = { hour: "hourly", day: "daily", week: "weekly", month: "monthly" }[granularity]
+  const summary = `Tokens over time: ${data.length} ${cadence} values from ${formatCompact(
     Math.min(...totals, 0)
   )} to ${formatCompact(Math.max(...totals, 0))}`
 
