@@ -24,6 +24,7 @@ import { Reflector } from "@nestjs/core";
 import type { Request } from "express";
 import { LruTtl, SlidingWindowCounter } from "core";
 import { ApiError } from "./errors.ts";
+import { rateLimited } from "./metrics/registry.ts";
 
 const WINDOW_MS = 60_000;
 const BUCKETS = 60; // 1 s of slop on the window edge — the documented bound
@@ -78,12 +79,14 @@ export class RateLimitGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<Request>();
     const client = request.ip ?? request.socket.remoteAddress ?? "unknown";
 
-    if (!this.store.admit(client, limit, Date.now()))
+    if (!this.store.admit(client, limit, Date.now())) {
+      rateLimited.inc();
       throw new ApiError(
         "RATE_LIMITED",
         `Rate limit of ${limit} requests/minute exceeded. Retry in ${WINDOW_MS / 1000}s.`,
         { retryAfterSeconds: WINDOW_MS / 1000 },
       );
+    }
     return true;
   }
 }

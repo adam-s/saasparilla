@@ -16,6 +16,13 @@ import { basename, join } from "node:path";
 import { Injectable, Logger } from "@nestjs/common";
 import type { Pool } from "pg";
 import { countNonEmptyLines, parseFile, type RawRecord } from "core";
+import {
+  ingestScanDuration,
+  ingestSessionsUpserted,
+  ingestUnrecognized,
+  recordTypeLabel,
+  setNewestIngestedMtime,
+} from "../common/metrics/registry.ts";
 import { ImporterService } from "./importer.service.ts";
 
 export interface SweepResult {
@@ -47,7 +54,26 @@ export class ScannerService {
     private readonly importer: ImporterService,
   ) {}
 
+  /**
+   * Metrics wrap the sweep rather than living inside it: a sweep that dies on
+   * an unreadable root still took time, and a timer that only records the
+   * happy path makes a broken scanner look fast.
+   */
   async sweep(rootDir: string = defaultProjectsDir()): Promise<SweepResult> {
+    const stopTimer = ingestScanDuration.startTimer();
+    try {
+      const result = await this.sweepOnce(rootDir);
+      ingestSessionsUpserted.inc(result.sessionsUpserted);
+      for (const [type, count] of Object.entries(result.unrecognized))
+        ingestUnrecognized.inc({ record_type: recordTypeLabel.value(type) }, count);
+      setNewestIngestedMtime(result.newestMtimeMs);
+      return result;
+    } finally {
+      stopTimer();
+    }
+  }
+
+  private async sweepOnce(rootDir: string): Promise<SweepResult> {
     const result: SweepResult = {
       filesSeen: 0,
       filesChanged: 0,

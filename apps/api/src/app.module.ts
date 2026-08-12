@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { TerminusModule } from "@nestjs/terminus";
+import { MetricsModule } from "./common/metrics/metrics.module.ts";
 import { RateLimitModule } from "./common/rate-limit.guard.ts";
 import { DbModule } from "./db.ts";
 import { HealthController } from "./health.controller.ts";
@@ -21,6 +22,7 @@ import { SessionsModule } from "./sessions/sessions.module.ts";
     IngestModule,
     QueryModule,
     SessionsModule,
+    MetricsModule,
   ],
   controllers: [HealthController, PerfController, LlmController],
 })

@@ -6,9 +6,14 @@ import { json } from "express";
 import { ApiErrorFilter } from "./common/errors.ts";
 import { MAX_BODY_BYTES } from "./common/limits.ts";
 import { MediaTypeGuard } from "./common/media-type.guard.ts";
+import { httpMetricsMiddleware } from "./common/metrics/http-metrics.middleware.ts";
 import { setupSwagger } from "./swagger.ts";
 
 export function configureApp(app: INestApplication): void {
+  // First in the chain: a request rejected by the body parser or a guard is
+  // still a request, and the RED metrics that skip failures are the ones that
+  // look healthiest during an outage.
+  app.use(httpMetricsMiddleware);
   // Enforced by the parser, not by a content-length check: a chunked request
   // declares no length, so a header check alone is trivially bypassable.
   //

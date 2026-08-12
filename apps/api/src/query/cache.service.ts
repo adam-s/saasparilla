@@ -13,6 +13,7 @@ import type Redis from "ioredis";
 import { createHash } from "node:crypto";
 import { LruTtl } from "core";
 import { canonicalJson } from "../common/canonical-json.ts";
+import { cacheHits, cacheMisses } from "../common/metrics/registry.ts";
 import { REDIS } from "../redis.ts";
 
 const LRU_ENTRIES = 500;
@@ -23,9 +24,6 @@ const REDIS_TTL_S = 300;
 export class CacheService {
   private readonly log = new Logger(CacheService.name);
   private readonly lru = new LruTtl<string, string>(LRU_ENTRIES, LRU_TTL_MS);
-  /** Test-visible tallies; the real counters become Prometheus metrics in M5. */
-  hits = 0;
-  misses = 0;
 
   /**
    * The dataset this process serves. 03-api.md's key is
@@ -52,30 +50,46 @@ export class CacheService {
 
   /**
    * `fresh` skips the read but still writes: a client asking for fresh numbers
-   * should not also poison the next caller's hit rate.
+   * should not also poison the next caller's hit rate. A skipped read counts as
+   * neither hit nor miss — a request that never consulted the cache must not
+   * drag the hit ratio down.
    */
   async through<T>(key: string, fresh: boolean, compute: () => Promise<T>): Promise<T> {
     if (!fresh) {
       const cached = await this.read(key);
-      if (cached !== null) {
-        this.hits++;
-        return JSON.parse(cached) as T;
-      }
+      if (cached !== null) return JSON.parse(cached) as T;
     }
-    this.misses++;
     const value = await compute();
     await this.write(key, JSON.stringify(value));
     return value;
   }
 
+  /**
+   * Counters are per TIER, and only for the tiers actually consulted: an LRU
+   * hit never touches Redis, so it records no Redis outcome at all. That is
+   * what makes `hits{tier="redis"} / (hits+misses){tier="redis"}` mean "of the
+   * lookups that reached Redis" instead of a number diluted by local hits.
+   */
   private async read(key: string): Promise<string | null> {
     const local = this.lru.get(key);
-    if (local !== undefined) return local;
+    if (local !== undefined) {
+      cacheHits.inc({ tier: "lru" });
+      return local;
+    }
+    cacheMisses.inc({ tier: "lru" });
     try {
       const remote = await this.redis.get(key);
-      if (remote !== null) this.lru.set(key, remote); // pull it forward
+      if (remote !== null) {
+        cacheHits.inc({ tier: "redis" });
+        this.lru.set(key, remote); // pull it forward
+      } else {
+        cacheMisses.inc({ tier: "redis" });
+      }
       return remote;
     } catch (e) {
+      // A degraded read served no value, so it is a miss — and the log line is
+      // what distinguishes "Redis was empty" from "Redis was unreachable".
+      cacheMisses.inc({ tier: "redis" });
       this.log.warn(`cache read degraded to Postgres: ${(e as Error).message}`);
       return null;
     }

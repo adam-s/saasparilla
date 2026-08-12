@@ -49,7 +49,7 @@ system-design flex.)
 | `ingest_unrecognized_records_total` | counter | record_type | **the transcript-drift alarm** (IMPLEMENTATION §2.1) |
 | `ingest_lag_seconds` | gauge | — | now − newest transcript mtime ingested |
 | `events_received_total` / `events_deduped_total` | counter | type | idempotency visibility |
-| `query_cache_hits_total` / `_misses_total` | counter | tier (lru\|redis) | cache effectiveness |
+| `query_cache_hits_total` / `query_cache_misses_total` | counter | tier | cache effectiveness; tier is `lru` or `redis` |
 | `rate_limited_total` | counter | — | 429 visibility |
 | `pg_pool_{total,idle,waiting}` | gauge | — | resource management |
 | `bullmq_jobs_{waiting,active,failed}` | gauge | queue | the job spine's health; failed>0 is a red tile |

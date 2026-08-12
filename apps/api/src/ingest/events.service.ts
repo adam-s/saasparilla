@@ -6,6 +6,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { Pool } from "pg";
 import { PG_POOL } from "../db.ts";
 import { stripNullBytes } from "../common/json-safe.ts";
+import { eventTypeLabel, eventsDeduped, eventsReceived } from "../common/metrics/registry.ts";
 import { reduceHookPayload, type HookPayload } from "./hook-reduce.ts";
 
 export interface EventInput {
@@ -33,7 +34,14 @@ export class EventsService {
         event.occurredAt,
       ],
     );
-    return result.rowCount === 0;
+    const deduped = result.rowCount === 0;
+    // `type` is caller-supplied on /events, so it goes through the cardinality
+    // guard — an unbounded label here would be a denial of service on the obs
+    // stack that the API itself would never notice.
+    const type = eventTypeLabel.value(event.type);
+    eventsReceived.inc({ type });
+    if (deduped) eventsDeduped.inc({ type });
+    return deduped;
   }
 
   /**
