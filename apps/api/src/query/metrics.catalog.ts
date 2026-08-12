@@ -171,6 +171,24 @@ export const METRICS: readonly MetricDef[] = [
   },
 ];
 
+// Dashboard slots. The server decides which metric fills each UI slot so the
+// web app can ship slot names instead of metric ids — 06-verification.md greps
+// dist/ for a metric id as the "frontend hardcodes nothing" tripwire.
+export const METRIC_ROLES = {
+  "kpi.tokens": "tokens.total",
+  "kpi.cost": "cost.estimated",
+  "kpi.sessions": "sessions.count",
+  "kpi.focus": "focus.time",
+  "series.tokens.total": "tokens.total",
+  "series.tokens.output": "tokens.output",
+  "series.tokens.cacheRead": "tokens.cache_read",
+  "panel.tools": "tools.calls",
+  "panel.toolErrors": "tools.error_rate",
+  "panel.shapes": "sessions.count",
+} as const satisfies Record<string, string>;
+
+export type MetricRole = keyof typeof METRIC_ROLES;
+
 const BY_ID = new Map(METRICS.map((m) => [m.id, m]));
 
 export function metricById(id: string): MetricDef | undefined {

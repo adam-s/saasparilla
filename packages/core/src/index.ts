@@ -3,6 +3,7 @@
 export * from "./types.ts";
 export * from "./shape.ts";
 export * from "./pricing.ts";
+export * from "./format.ts";
 export * from "./alg/heap.ts";
 export * from "./alg/intervals.ts";
 export * from "./alg/quickselect.ts";

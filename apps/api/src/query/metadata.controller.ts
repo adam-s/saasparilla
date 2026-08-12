@@ -8,7 +8,7 @@ import { defaultRange, isDateString } from "../common/dates.ts";
 import { ApiError } from "../common/errors.ts";
 import { RateLimitGuard } from "../common/rate-limit.guard.ts";
 import { CacheService } from "./cache.service.ts";
-import { catalog, type CatalogEntry } from "./metrics.catalog.ts";
+import { METRIC_ROLES, catalog, type CatalogEntry } from "./metrics.catalog.ts";
 import { ProjectsService, type ProjectNode } from "./projects.service.ts";
 import { QueryService } from "./query.service.ts";
 import { resolveProvider, type ProviderName } from "../llm/provider.ts";
@@ -27,9 +27,11 @@ export class MetadataController {
   ) {}
 
   @Get("metrics")
-  @ApiOperation({ summary: "Metric catalog: id, name, unit, description, groupBys" })
-  metrics(): { metrics: CatalogEntry[] } {
-    return { metrics: catalog() };
+  @ApiOperation({
+    summary: "Metric catalog: id, name, unit, description, groupBys — plus dashboard slots",
+  })
+  metrics(): { metrics: CatalogEntry[]; roles: Record<string, string> } {
+    return { metrics: catalog(), roles: { ...METRIC_ROLES } };
   }
 
   @Get("projects")

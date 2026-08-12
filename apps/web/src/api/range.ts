@@ -1,0 +1,53 @@
+// The global time range (04-web-app.md): a `?range=` URL param resolved into
+// the inclusive YYYY-MM-DD window /query wants, plus the matching previous
+// window for delta chips. Dates are local — the API reports its timezone in
+// annotations.timezone and both run on the same machine.
+import type { Granularity } from "./types"
+
+export const RANGE_KEYS = ["7d", "30d", "90d", "all"] as const
+export type RangeKey = (typeof RANGE_KEYS)[number]
+export const DEFAULT_RANGE: RangeKey = "30d"
+
+const DAYS: Record<Exclude<RangeKey, "all">, number> = { "7d": 7, "30d": 30, "90d": 90 }
+
+export interface DateWindow {
+  start: string
+  end: string
+}
+
+export function isRangeKey(value: string | null): value is RangeKey {
+  return value !== null && (RANGE_KEYS as readonly string[]).includes(value)
+}
+
+export function toDateString(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+export function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split("-").map(Number)
+  return toDateString(new Date(y, m - 1, d + days))
+}
+
+/** Inclusive window ending today. "all" starts at the earliest session date. */
+export function windowFor(range: RangeKey, today: Date, earliest?: string): DateWindow {
+  const end = toDateString(today)
+  if (range === "all") return { start: earliest ?? addDays(end, -365), end }
+  return { start: addDays(end, -(DAYS[range] - 1)), end }
+}
+
+/** The equal-length window immediately before `w`; null when it can't exist. */
+export function previousWindow(range: RangeKey, w: DateWindow): DateWindow | null {
+  if (range === "all") return null
+  const length = DAYS[range]
+  return { start: addDays(w.start, -length), end: addDays(w.start, -1) }
+}
+
+/** Day buckets stay readable up to ~30 points; longer ranges roll up to weeks. */
+export function granularityFor(range: RangeKey): Granularity {
+  return range === "7d" || range === "30d" ? "day" : "week"
+}
+
+export function rangeLabel(range: RangeKey): string {
+  return range === "all" ? "All" : range
+}

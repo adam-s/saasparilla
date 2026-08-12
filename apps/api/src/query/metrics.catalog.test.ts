@@ -1,7 +1,7 @@
 // The catalog is a contract with 01-domain.md and with both frontends: an id
 // change silently breaks saved dashboards, so the ids are pinned here.
 import { describe, expect, it } from "vitest";
-import { METRICS, catalog, metricById, metricIds } from "./metrics.catalog.ts";
+import { METRIC_ROLES, METRICS, catalog, metricById, metricIds } from "./metrics.catalog.ts";
 
 describe("metric catalog", () => {
   it("holds exactly the 01-domain.md catalog, in order", () => {
@@ -53,5 +53,27 @@ describe("metric catalog", () => {
 
   it("returns undefined for an unknown id", () => {
     expect(metricById("tokens.totl")).toBeUndefined();
+  });
+
+  it("points every dashboard slot at a real metric", () => {
+    for (const [role, id] of Object.entries(METRIC_ROLES))
+      expect(metricById(id), role).toBeDefined();
+  });
+
+  it("fills every slot the web app asks for", () => {
+    // Enumerated from 04-web-app.md's panels: KPI row, tokens chart, tools and
+    // shapes panels. A slot deleted here white-screens a panel.
+    expect(Object.keys(METRIC_ROLES).sort()).toEqual([
+      "kpi.cost",
+      "kpi.focus",
+      "kpi.sessions",
+      "kpi.tokens",
+      "panel.shapes",
+      "panel.toolErrors",
+      "panel.tools",
+      "series.tokens.cacheRead",
+      "series.tokens.output",
+      "series.tokens.total",
+    ]);
   });
 });
