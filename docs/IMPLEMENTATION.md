@@ -927,3 +927,16 @@ so diffs are reviewable). Real personal transcripts are never committed —
 - [ ] T10.1–T10.4 kind + EC2-k3s/Flux · T11.1–T11.4 CI/CD
 - [ ] T12.0–T12.3 LLM plumbing + digest + Ask + MCP server
 - [ ] OTEL receiver (any time after phase 9's metrics exist)
+- [ ] SQL quality pass: the builders in `query.sql.ts` and the sessions list
+      are already pure `{text, params}` functions — pin them with golden-SQL
+      snapshot tests, then add an `EXPLAIN (ANALYZE, BUFFERS)` review script
+      against the real DB and wire it into M5's `api-bench.mjs`. First finding
+      already in hand: `/sessions` orders by `extract(epoch from started_at)`,
+      which defeats the `sessions(started_at)` index (seq scan + top-N sort
+      per page) — sort the raw column, keep `extract` only for cursor values.
+- [ ] M3 perf/idiom debt: in-process watermark-keyed cache for the projects
+      list (`resolveProjects()`/`list()` re-select all projects per filtered
+      request); `WATERMARK_TTL_MS` through ConfigService, not bare
+      `process.env` at module load; a stated + benched row-volume ceiling for
+      `focus.time` (loads every tool call in range); `init.sh` asserts the
+      process on :3001 was built from HEAD.
