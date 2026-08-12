@@ -22,7 +22,6 @@ Format: `- YYYY-MM-DD M<milestone>: <decision> — <one-line reason>.`
 - 2026-08-12 M1: `claude-mythos` kept in the pricing table though no repo doc names it — it is a real current model id sharing Fable's pricing; an unpriced known model would silently render cost as "–".
 - 2026-08-12 M1: record types observed on this machine but absent from IMPLEMENTATION §2.1's table (custom-title, mode, system, bridge-session, frame-link, pr-link, relocated, worktree-state, permission-mode) added to KNOWN_RECORD_TYPES — leaving them "unrecognized" would pin the schema-drift alarm permanently high and destroy its signal. `custom-title.customTitle` is now the preferred session title (a user-set title outranks the model's ai-title; same already-summarized category the privacy rule permits).
 - 2026-08-12 M1: no `incremental` in apps/api tsconfig — a stale .tsbuildinfo after a deleted dist makes `nest build` exit 0 while emitting nothing, which reads as a successful build that produced no output.
-
 - 2026-08-12 M2: the scan walks TWO levels, not the spec's implied one — `<project>/<uuid>.jsonl` plus `<project>/<uuid>/subagents/*.jsonl`. A single-level readdir missed 1123 of 2801 real files (40%) and zeroed sidechain attribution on every real session. A session = parent file + its subagent files, imported as one unit keyed by the PATH-derived uuid (subagent records carry their own sessionId, so records cannot be trusted for the parent key).
 - 2026-08-12 M2: whole-file re-read instead of resume-from-`byte_offset` (02-data-plane §Transcript scan says reread from the stored offset). Re-assembly of the whole session is what makes the import idempotent; a partial tail cannot produce correct turn/usage attribution. `byte_offset` is still written (= size) as the shrink signal the spec uses it for. Cost measured: 2801 files in ~23s.
 - 2026-08-12 M2: mtime tolerance is 1 ms, not 1 s — `to_timestamp()` round-trip loses well under a millisecond, and a 1 s window silently skips same-size rewrites inside the same second.
@@ -35,3 +34,13 @@ Format: `- YYYY-MM-DD M<milestone>: <decision> — <one-line reason>.`
 ## Conflicts
 
 - 2026-08-12 M1: session-shape rules — IMPLEMENTATION §5 T3.8 orders one-shot before delegation, omits ToolSearch from explore-heavy, and states no min-call floors; docs/product/01-domain.md §Session shapes orders delegation first, includes ToolSearch, and sets min-5/min-4 floors. Resolved by precedence (docs/product/ wins on behavior): shape.ts implements 01-domain.
+
+## Spec issues
+
+- 2026-08-12 M2: IMPLEMENTATION §2.1's verified record-type table and single-level `<project>/<session>.jsonl` layout both lag this machine's reality — 9 additional record types observed, and subagent transcripts live at `<project>/<uuid>/subagents/*.jsonl` (40% of files). Built what the data shows; details in the M1/M2 entries above.
+
+## Awaiting maintainer
+
+- Live hook installation: run `node --experimental-strip-types tools/install-hooks.ts --write` in YOUR OWN session after reviewing the build — the builder never touches the live `~/.claude/settings.json` (runbook Forbidden). Until then the dashboard's freshness comes from the 30s transcript scan alone.
+- Phase 8 GitHub source, live flavor: needs a GitHub PAT (stub-backed run is in scope and will be built without it).
+- Phase 10 T10.4 EC2 leg + Phase 11 AWS legs: need a repo remote, PAT, and an AWS account; scripts/workflows will be committed with `if:` guards, not executed.

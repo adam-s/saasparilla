@@ -2,9 +2,9 @@
 
 ## Current milestone
 
-**M1→M2** — M0 passed (reviewed + flipped). M1 core built, awaiting its
-review. Update this pointer at every milestone transition; it is the
-resume anchor after any compaction.
+**M3 next** — M0, M1, M2 all passed (each adversarially reviewed, evidence
+in gates/, gate flipped). Update this pointer at every milestone
+transition; it is the resume anchor after any compaction.
 
 ## Session ritual (after every resume/compaction, before new work)
 
