@@ -43,6 +43,14 @@ Format: `- YYYY-MM-DD M<milestone>: <decision> — <one-line reason>.`
 - 2026-08-12 M3: e2e suites take their own Redis logical DBs (14, 15) and flush them at boot. Sharing db 0 with the dev stack is what let both of the two problems above reach the assertions.
 - 2026-08-12 M3: `/metadata/projects` lists every project, including those with zero sessions in the range, so the sidebar does not reshuffle as the date window moves.
 - 2026-08-12 M3: `/sessions?sort=cost` sorts a null cost as 0 (`coalesce`). NULLS LAST has no representable keyset cursor value; the cell still renders "–", never 0.
+- 2026-08-12 M3 review: date validation round-trips the components through `Date.UTC` instead of trusting `Date.parse`. V8 falls back to a lenient parser for out-of-range ISO dates, so `2026-02-30` parsed fine, reached Postgres, and came back as a 500 on four endpoints — a client input must never produce INTERNAL.
+- 2026-08-12 M3 review: the `/sessions` cursor payload is validated (numeric sort key, uuid id) before it reaches SQL. The cursor codec is unsigned, so decoding it proves nothing; both components are cast in SQL and a failed cast was a 500 where the contract says 400 INVALID_CURSOR.
+- 2026-08-12 M3 review: a global `MediaTypeGuard` answers 415 UNSUPPORTED_MEDIA for a non-JSON Content-Type. The code was listed in 03-api.md but unreachable — `express.json` silently skips a non-JSON body, so a text/plain POST came back as VALIDATION ("Body must be a JSON object"), a misleading answer. A MISSING Content-Type still falls through to validation, so /hooks keeps its "anything that parses is 200" contract.
+- 2026-08-12 M3 review: `active` is computed per response, after the cache. It is defined as a five-minute window and the cached body lives up to five minutes, so a cached `active` outlived the property it claimed.
+- 2026-08-12 M3 review: `configureApp()` (bootstrap.ts) is the only place a Nest app is configured; main.ts and both e2e suites call it. A body limit or filter applied in one and not the other is a difference that makes the suite lie about the server.
+- 2026-08-12 M3 review: e2e base URLs come from `TEST_DATABASE_URL`/`TEST_REDIS_URL`, which nothing mutates. Reading `DATABASE_URL` made each suite depend on which suite ran first, since they share a worker process and each rewrites it.
+- 2026-08-12 M3 review: the test app calls `app.listen(0)` once. Otherwise supertest opens and closes an ephemeral server per request — a hundred listen/close cycles in the rate-limit burst, and the best explanation for an unreproducible 404 seen under load.
+- 2026-08-12 M3: rate limiting keys on `req.ip` with Express's `trust proxy` off — correct while nothing sits in front of the API, but M7's K8s ingress will collapse every client into one bucket. Revisit when the ingress lands, not before.
 
 ## Conflicts
 

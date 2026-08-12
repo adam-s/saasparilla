@@ -29,7 +29,7 @@ function keyOf(key: RowKey): string {
 }
 
 /** How long the ingest watermark version is trusted without re-reading it. */
-const WATERMARK_TTL_MS = 5_000;
+const WATERMARK_TTL_MS = Number(process.env["WATERMARK_TTL_MS"] ?? 5_000);
 
 @Injectable()
 export class QueryService {

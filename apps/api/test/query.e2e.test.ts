@@ -3,30 +3,11 @@
 // expected number is derivable by hand from the rows inserted below.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { Test } from "@nestjs/testing";
 import type { INestApplication } from "@nestjs/common";
-import { json } from "express";
 import { Pool } from "pg";
-import Redis from "ioredis";
-import { join } from "node:path";
-import { AppModule } from "../src/app.module.ts";
-import { ApiErrorFilter } from "../src/common/errors.ts";
-import { MAX_BODY_BYTES } from "../src/common/limits.ts";
 import { RateLimitStore } from "../src/common/rate-limit.guard.ts";
 import { PoolStats } from "../src/db.ts";
-import { setupSwagger } from "../src/swagger.ts";
-import { migrate } from "../migrations/migrate.ts";
-
-const ADMIN_URL =
-  process.env["DATABASE_URL"] ?? "postgresql://saas:saas@localhost:5434/saasparilla";
-const TEST_DB = "saasparilla_query_test";
-const TEST_URL = ADMIN_URL.replace(/\/[^/]+$/, `/${TEST_DB}`);
-// Redis logical DB 15, flushed before the app boots. Sharing db 0 with the dev
-// stack let two things through that had nothing to do with the code under
-// test: a BullMQ job scheduler left in Redis had the worker importing real
-// transcripts, and cache entries from the previous run answered this run's
-// queries.
-const TEST_REDIS = `${(process.env["REDIS_URL"] ?? "redis://localhost:6381").replace(/\/\d+$/, "")}/15`;
+import { bootTestApp } from "./support.ts";
 
 let app: INestApplication;
 let pool: Pool;
@@ -65,7 +46,7 @@ const SESSIONS: SessionFixture[] = [
   { n: 8, project: "p-nested", startedAt: "2026-08-03T12:00:00Z", endedAt: "2026-08-03T12:20:00Z", turns: 2, input: 20, output: 20, cacheRead: 0, cost: 0.2, model: "claude-sonnet-5", shape: "explore-heavy" },
 ];
 
-async function seed(): Promise<void> {
+async function seed(pool: Pool): Promise<void> {
   await pool.query(
     `insert into projects (id, path, name) values
        ('p-alpha',  'Users.demo.Projects.alpha',  'alpha'),
@@ -110,32 +91,21 @@ async function seed(): Promise<void> {
 
 beforeAll(async () => {
   process.env["TZ"] = "UTC"; // bucket boundaries must not depend on the host
-  const admin = new Pool({ connectionString: ADMIN_URL });
-  await admin.query(`drop database if exists ${TEST_DB}`);
-  await admin.query(`create database ${TEST_DB}`);
-  await admin.end();
-  await migrate(TEST_URL, join(import.meta.dirname, "..", "migrations"));
-
-  process.env["DATABASE_URL"] = TEST_URL;
-  process.env["REDIS_URL"] = TEST_REDIS;
-  process.env["INGEST_ENABLED"] = "false";
-  // the suite itself makes far more than 100 requests; the 429 test tightens
-  // the live guard back to the real limit for its own storm
-  process.env["RATE_LIMIT_PER_MIN"] = "100000";
-
-  const redis = new Redis(TEST_REDIS);
-  await redis.flushdb();
-  await redis.quit();
-
-  pool = new Pool({ connectionString: TEST_URL });
-  await seed();
-
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-  app = moduleRef.createNestApplication({ bodyParser: false });
-  app.use(json({ limit: MAX_BODY_BYTES }));
-  app.useGlobalFilters(new ApiErrorFilter());
-  setupSwagger(app); // the same document main.ts serves, so drift fails here
-  await app.init();
+  const booted = await bootTestApp({
+    database: "saasparilla_query_test",
+    redisDb: 15,
+    env: {
+      // the suite makes far more than 100 requests; the 429 test tightens the
+      // live limit back to 100 for its own storm
+      RATE_LIMIT_PER_MIN: "100000",
+      // the watermark is re-read after this; a slow box must not turn the
+      // "a cache hit issues no Postgres query" assertion into a flake
+      WATERMARK_TTL_MS: "60000",
+    },
+    seed,
+  });
+  app = booted.app;
+  pool = booted.pool;
 }, 120_000);
 
 afterAll(async () => {
@@ -716,9 +686,24 @@ describe("GET /sessions/:id", () => {
     ]);
   });
 
-  it("never carries prompt text — only its length", () => {
-    // asserted structurally above: a turn has exactly these keys
-    expect(true).toBe(true);
+  it("never carries prompt text — only its length (03-api.md privacy rule)", async () => {
+    const res = await http().get(`/sessions/${uuid(1)}`);
+    expect(Object.keys(res.body.turns[0]).sort()).toEqual([
+      "endedAt", "idx", "promptChars", "startedAt", "toolCalls", "tokens",
+    ].sort());
+    expect(Object.keys(res.body.turns[0].toolCalls[0]).sort()).toEqual([
+      "category", "durationMs", "id", "isError", "name", "startedAt",
+    ]);
+    // no free-text field anywhere in the payload, at any depth
+    const strings: string[] = [];
+    const walk = (v: unknown): void => {
+      if (typeof v === "string") strings.push(v);
+      else if (Array.isArray(v)) v.forEach(walk);
+      else if (v !== null && typeof v === "object") Object.values(v).forEach(walk);
+    };
+    walk(res.body);
+    expect(strings.some((s) => s.includes("/") && s.startsWith("/"))).toBe(false); // no file paths
+    expect(Math.max(...strings.map((s) => s.length))).toBeLessThan(80);
   });
 
   it("404s an unknown id and a malformed one, naming the id", async () => {
@@ -762,6 +747,130 @@ describe("the endpoints that have no provider yet", () => {
   });
 });
 
+describe("inputs that used to reach Postgres and come back as a 500", () => {
+  it("400s a date-shaped string that is not a calendar date", async () => {
+    const cases: Array<[string, () => request.Test]> = [
+      ["/query end", () => query({ metrics: ["sessions.count"], timeDimension: { granularity: null, start: "2026-01-01", end: "2026-06-31" } })],
+      ["/query start", () => query({ metrics: ["sessions.count"], timeDimension: { granularity: null, start: "2026-02-30", end: "2026-03-01" } })],
+      ["/query filter", () => query({ metrics: ["sessions.count"], filters: [{ field: "session.started_at", op: "GTE", value: "2026-02-30" }], timeDimension: { granularity: null, ...MAY } })],
+      ["/sessions", () => http().get("/sessions?start=2026-02-30&end=2026-03-01") as unknown as request.Test],
+      ["/metadata/projects", () => http().get("/metadata/projects?start=2026-04-31&end=2026-05-01") as unknown as request.Test],
+    ];
+    for (const [what, send] of cases) {
+      const res = await send();
+      expect(res.status, what).toBe(400);
+      expect(res.body.error.code, what).toBe("VALIDATION");
+    }
+    // a real leap day still works — the check rejects overflow, not February
+    const leap = await query({
+      metrics: ["sessions.count"],
+      timeDimension: { granularity: null, start: "2024-02-29", end: "2024-02-29" },
+    });
+    expect(leap.status).toBe(200);
+  });
+
+  it("400 INVALID_CURSOR on a /sessions cursor whose payload is not a (number, uuid)", async () => {
+    const forge = (payload: object): string =>
+      Buffer.from(JSON.stringify(payload)).toString("base64url");
+    const cases = [
+      { sortKey: "abc", id: uuid(1) },
+      { sortKey: "1", id: "not-a-uuid" },
+      { sortKey: "1); drop table sessions --", id: uuid(1) },
+    ];
+    for (const payload of cases) {
+      const res = await http().get(`/sessions?cursor=${forge(payload)}`);
+      expect(res.status, JSON.stringify(payload)).toBe(400);
+      expect(res.body.error.code, JSON.stringify(payload)).toBe("INVALID_CURSOR");
+    }
+    // the table is still there
+    expect((await http().get(`/sessions?${RANGE}`)).body.sessions).toHaveLength(8);
+  });
+
+  it("415 UNSUPPORTED_MEDIA when the body is not JSON", async () => {
+    const res = await http().post("/query").set("Content-Type", "text/plain").send("hello");
+    expect(res.status).toBe(415);
+    expect(res.body.error.code).toBe("UNSUPPORTED_MEDIA");
+    expect(res.body.error.message).toContain("application/json");
+  });
+
+  it("500 INTERNAL is the answer when the budgets file really is missing", async () => {
+    const saved = process.env["PERF_BUDGETS_PATH"];
+    process.env["PERF_BUDGETS_PATH"] = "/nonexistent/budgets.json";
+    try {
+      const res = await http().get("/perf/budgets");
+      expect(res.status).toBe(500);
+      expect(res.body.error.code).toBe("INTERNAL");
+      // no stack trace: the frame shape, not the word "at" (which "that" has)
+      expect(JSON.stringify(res.body)).not.toMatch(/at \S+ \(.*:\d+:\d+\)/);
+      expect(res.body.error.stack).toBeUndefined();
+    } finally {
+      if (saved === undefined) delete process.env["PERF_BUDGETS_PATH"];
+      else process.env["PERF_BUDGETS_PATH"] = saved;
+    }
+  });
+
+  it("rejects a limit that is a number only to Number()", async () => {
+    for (const limit of ["1e2", "0x10", "5.5", " 5"]) {
+      const res = await http().get(`/sessions?limit=${encodeURIComponent(limit)}`);
+      expect(res.status, limit).toBe(400);
+      expect(res.body.error.code, limit).toBe("VALIDATION");
+    }
+  });
+});
+
+describe("the catalog and the cache, over HTTP", () => {
+  it("serves the 01-domain.md catalog the frontends build their pickers from", async () => {
+    const res = await http().get("/metadata/metrics");
+    expect(res.status).toBe(200);
+    expect(res.body.metrics).toHaveLength(12);
+    const total = res.body.metrics.find((m: { id: string }) => m.id === "tokens.total");
+    expect(total).toEqual({
+      id: "tokens.total",
+      name: "Total tokens",
+      unit: "tokens",
+      description:
+        "Input + output tokens across all requests, including subagents. Cache reads and writes are counted separately.",
+      groupBys: ["project", "model"],
+    });
+    for (const metric of res.body.metrics) expect(metric.aggregate).toBeUndefined();
+  });
+
+  it("fresh=1 bypasses the cache read on the GET endpoints too", async () => {
+    const stats = app.get(PoolStats);
+    await http().get(`/sessions?${RANGE}&limit=1`);
+    const cached = stats.queries;
+    await http().get(`/sessions?${RANGE}&limit=1`);
+    expect(stats.queries).toBe(cached);
+    await http().get(`/sessions?${RANGE}&limit=1&fresh=1`);
+    expect(stats.queries).toBeGreaterThan(cached);
+
+    const detail = `/sessions/${uuid(1)}`;
+    await http().get(detail);
+    const detailCached = stats.queries;
+    await http().get(detail);
+    expect(stats.queries).toBe(detailCached);
+    await http().get(`${detail}?fresh=1`);
+    expect(stats.queries).toBeGreaterThan(detailCached);
+  });
+
+  it("reports active from the response, not from the cache", async () => {
+    // a session that ended seconds ago is active even when the cached row was
+    // written before it existed
+    await pool.query(
+      `insert into sessions (id, project_id, started_at, ended_at, turn_count, input_tokens, output_tokens, cache_read_tokens)
+       values ($1,'p-beta', now() - interval '2 minutes', now() - interval '10 seconds',1,1,1,0)`,
+      [uuid(93)],
+    );
+    try {
+      const res = await http().get(`/sessions/${uuid(93)}`);
+      expect(res.body.session.active).toBe(true);
+      expect((await http().get(`/sessions/${uuid(1)}`)).body.session.active).toBe(false);
+    } finally {
+      await pool.query("delete from sessions where id = $1", [uuid(93)]);
+    }
+  });
+});
+
 describe("OpenAPI", () => {
   // 03-api.md's endpoint index. The rest of that index arrives with its
   // milestone: /metrics + /otel/* in M5 (observability), /mcp in M8 (LLM).
@@ -784,5 +893,13 @@ describe("OpenAPI", () => {
     const res = await http().get("/api-docs-json");
     expect(res.status).toBe(200);
     for (const path of PATHS) expect(Object.keys(res.body.paths)).toContain(path);
+  });
+
+  it("documents the request bodies and query parameters, not just the paths", async () => {
+    const spec = (await http().get("/api-docs-json")).body;
+    expect(spec.paths["/query"].post.requestBody).toBeDefined();
+    const documented = spec.paths["/sessions"].get.parameters.map((p: { name: string }) => p.name);
+    for (const param of ["cursor", "limit", "sort", "projectPath", "shape", "model", "start", "end", "q", "fresh"])
+      expect(documented, param).toContain(param);
   });
 });

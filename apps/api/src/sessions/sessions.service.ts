@@ -37,7 +37,6 @@ export interface SessionRow {
   tokens: { input: number; output: number; cacheRead: number; cacheCreation: number };
   estCostUsd: number | null;
   shape: string | null;
-  active: boolean;
 }
 
 export interface TurnRow {
@@ -94,7 +93,6 @@ interface RawSession {
   shape: string | null;
   shape_evidence: unknown;
   sidechain_tool_calls: number;
-  active: boolean;
   sort_key?: string;
 }
 
@@ -102,8 +100,7 @@ const SESSION_COLUMNS = `s.id, s.title, s.project_id, p.name as project_name, s.
          s.git_branch, s.cc_version, s.started_at, s.ended_at, s.turn_count,
          s.input_tokens, s.output_tokens, s.cache_read_tokens, s.cache_creation_tokens,
          s.est_cost_usd, s.shape, s.shape_evidence, s.sidechain_tool_calls,
-         extract(epoch from (s.ended_at - s.started_at)) as duration_sec,
-         (s.ended_at > now() - interval '5 minutes') as active`;
+         extract(epoch from (s.ended_at - s.started_at)) as duration_sec`;
 const SESSION_FROM = `from sessions s join projects p on p.id = s.project_id`;
 
 function toRow(r: RawSession): SessionRow {
@@ -125,7 +122,6 @@ function toRow(r: RawSession): SessionRow {
     },
     estCostUsd: r.est_cost_usd === null ? null : Number(r.est_cost_usd),
     shape: r.shape,
-    active: r.active,
   };
 }
 
@@ -161,9 +157,9 @@ export class SessionsService {
     const sortExpr = SORT_EXPR[params.sort];
     const direction = params.desc ? "desc" : "asc";
     if (params.cursor !== null) {
-      const payload = this.decode(params.cursor);
+      const { sortKey, id } = this.decode(params.cursor);
       where.push(
-        `(${sortExpr}, s.id) ${params.desc ? "<" : ">"} (${add(String(payload.sortKey))}::numeric, ${add(payload.id)}::uuid)`,
+        `(${sortExpr}, s.id) ${params.desc ? "<" : ">"} (${add(sortKey)}::numeric, ${add(id)}::uuid)`,
       );
     }
 
@@ -260,18 +256,35 @@ export class SessionsService {
   }
 
   private notFound(id: string): ApiError {
-    return new ApiError("NOT_FOUND", `No session with id '${id}'.`, { field: "id" });
+    // the id is echoed back, so it is trimmed and stripped of control
+    // characters first — a 404 message is not a place to reflect raw input
+    const shown = id.slice(0, 64).replace(/[\p{C}]/gu, "");
+    return new ApiError("NOT_FOUND", `No session with id '${shown}'.`, { field: "id" });
   }
 
-  private decode(cursor: string): { sortKey: string | number; id: string } {
+  /**
+   * The cursor is unsigned base64url JSON, so a client can put anything in it.
+   * Both components are cast in SQL (`::numeric`, `::uuid`), and a cast that
+   * fails is a Postgres error — i.e. a forged cursor answering 500 instead of
+   * 400. The envelope decoding is not the validation; this is.
+   */
+  private decode(cursor: string): { sortKey: string; id: string } {
+    let payload;
     try {
-      return decodeCursor(cursor);
+      payload = decodeCursor(cursor);
     } catch (e) {
-      if (e instanceof CursorError)
-        throw new ApiError("INVALID_CURSOR", `Cursor is not usable: ${e.message}. Omit it to start over.`, {
-          field: "cursor",
-        });
+      if (e instanceof CursorError) throw this.badCursor(e.message);
       throw e;
     }
+    const sortKey = String(payload.sortKey);
+    if (!/^-?\d+(\.\d+)?$/.test(sortKey)) throw this.badCursor("its sort key is not a number");
+    if (!UUID_RE.test(payload.id)) throw this.badCursor("its id is not a session id");
+    return { sortKey, id: payload.id };
+  }
+
+  private badCursor(why: string): ApiError {
+    return new ApiError("INVALID_CURSOR", `Cursor is not usable: ${why}. Omit it to start over.`, {
+      field: "cursor",
+    });
   }
 }

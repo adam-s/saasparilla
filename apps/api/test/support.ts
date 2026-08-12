@@ -1,0 +1,68 @@
+// Shared e2e plumbing.
+//
+// The base URLs come from TEST_* variables that nothing ever mutates. Reading
+// DATABASE_URL/REDIS_URL here instead would make each suite depend on which
+// suite ran first: the files share one worker process and each rewrites those
+// variables in its own beforeAll.
+import type { INestApplication } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import { Pool } from "pg";
+import Redis from "ioredis";
+import { join } from "node:path";
+import { AppModule } from "../src/app.module.ts";
+import { configureApp } from "../src/bootstrap.ts";
+import { migrate } from "../migrations/migrate.ts";
+
+export const BASE_PG =
+  process.env["TEST_DATABASE_URL"] ?? "postgresql://saas:saas@localhost:5434/saasparilla";
+export const BASE_REDIS = process.env["TEST_REDIS_URL"] ?? "redis://localhost:6381";
+
+export const pgUrl = (database: string): string => BASE_PG.replace(/\/[^/]+$/, `/${database}`);
+/** A dedicated logical Redis DB: db 0 is the dev stack's, and sharing it let a
+ * persisted BullMQ job scheduler and a previous run's cache entries reach the
+ * assertions. */
+export const redisUrl = (index: number): string => `${BASE_REDIS.replace(/\/\d+$/, "")}/${index}`;
+
+export interface TestApp {
+  app: INestApplication;
+  pool: Pool;
+}
+
+/**
+ * Fresh database, flushed Redis, real app — configured exactly as main.ts
+ * configures it, and LISTENING: supertest otherwise opens and closes an
+ * ephemeral server per request, which a hundred-request rate-limit burst
+ * turns into a hundred listen/close cycles.
+ */
+export async function bootTestApp(options: {
+  database: string;
+  redisDb: number;
+  env?: Record<string, string>;
+  seed?: (pool: Pool) => Promise<void>;
+}): Promise<TestApp> {
+  const url = pgUrl(options.database);
+  const admin = new Pool({ connectionString: BASE_PG });
+  await admin.query(`drop database if exists ${options.database}`);
+  await admin.query(`create database ${options.database}`);
+  await admin.end();
+  await migrate(url, join(import.meta.dirname, "..", "migrations"));
+
+  const redis = new Redis(redisUrl(options.redisDb));
+  await redis.flushdb();
+  await redis.quit();
+
+  process.env["DATABASE_URL"] = url;
+  process.env["REDIS_URL"] = redisUrl(options.redisDb);
+  process.env["INGEST_ENABLED"] = "false";
+  for (const [key, value] of Object.entries(options.env ?? {})) process.env[key] = value;
+
+  const pool = new Pool({ connectionString: url });
+  if (options.seed !== undefined) await options.seed(pool);
+
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const app = moduleRef.createNestApplication({ bodyParser: false });
+  configureApp(app);
+  await app.init();
+  await app.listen(0);
+  return { app, pool };
+}

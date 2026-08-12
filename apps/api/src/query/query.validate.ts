@@ -6,6 +6,7 @@
 // to get there — more machinery than the ~150 lines it would replace, and the
 // intake endpoints already validate this way.
 import { CursorError, decodeCursor, encodeCursor } from "core";
+import { isDateString } from "../common/dates.ts";
 import { ApiError } from "../common/errors.ts";
 import { metricById, metricIds, type GroupByDim } from "./metrics.catalog.ts";
 import {
@@ -32,7 +33,6 @@ const TOP_LEVEL = new Set([
 ]);
 const GROUP_BYS: GroupByDim[] = ["project", "model", "tool", "shape"];
 const GRANULARITIES: Granularity[] = ["day", "week", "month"];
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** field → the ops it accepts. The op table IS the filter contract. */
 const FIELD_OPS: Record<FilterField, FilterOp[]> = {
@@ -61,7 +61,9 @@ function rejectUnknown(body: Record<string, unknown>, allowed: Set<string>, wher
 }
 
 function validateDate(value: unknown, field: string): string {
-  if (typeof value !== "string" || !DATE_RE.test(value) || Number.isNaN(Date.parse(value)))
+  // isDateString rejects date-SHAPED strings that are not dates (2026-02-30);
+  // those used to reach Postgres and come back as a 500.
+  if (!isDateString(value))
     throw new ApiError(
       "VALIDATION",
       `${field} must be an inclusive calendar date as YYYY-MM-DD, e.g. 2026-05-01.`,

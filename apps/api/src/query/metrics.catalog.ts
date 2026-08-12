@@ -30,11 +30,13 @@ export interface MetricDef {
   percentile?: number;
 }
 
-// Ratios are computed in SQL as float8 with an explicit zero-denominator
-// guard: 01-domain.md requires null (rendered "–"), never 0, when there is
-// nothing to divide by.
-const ERROR_RATE =
-  "case when count(*) = 0 then null else sum(case when is_error then 1 else 0 end)::float8 / count(*) end";
+// Ratios are float8 with an explicit zero-denominator guard where one can
+// actually fire: 01-domain.md requires null (rendered "–"), never 0, when
+// there is nothing to divide by. `tools.error_rate` needs no guard — a group
+// only exists because it has rows, so count(*) >= 1; its null comes from the
+// bucket having no tool calls at all, which leaves the key out of the result
+// entirely and the merge fills null.
+const ERROR_RATE = "sum(case when is_error then 1 else 0 end)::float8 / count(*)";
 const HIT_RATIO =
   "case when coalesce(sum(cache_read_tokens), 0) + coalesce(sum(input_tokens), 0) = 0 then null " +
   "else sum(cache_read_tokens)::float8 / (sum(cache_read_tokens) + sum(input_tokens)) end";

@@ -4,8 +4,22 @@
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * A real calendar date, not merely a date-shaped string. `Date.parse` is NOT
+ * enough: V8 falls back to a lenient parser for out-of-range ISO dates, so
+ * `2026-02-30` parses happily (to March 2) and then reaches Postgres, which
+ * raises "date/time field value out of range" — a client input turning into a
+ * 500. The round-trip is what rejects the overflow.
+ */
 export function isDateString(value: unknown): value is string {
-  return typeof value === "string" && DATE_RE.test(value) && !Number.isNaN(Date.parse(value));
+  if (typeof value !== "string" || !DATE_RE.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number) as [number, number, number];
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
 }
 
 /** ISO-8601 UTC with `Z`, seconds precision — the format 03-api.md returns. */
