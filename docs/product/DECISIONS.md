@@ -50,6 +50,7 @@ Format: `- YYYY-MM-DD M<milestone>: <decision> — <one-line reason>.`
 
 ## Spec issues
 
+- 2026-08-12 M3: 01-domain.md defines a project's `name` as the dotted path's leaf, and 03-api.md's `/query` example labels a project group with that name — but the dir munge makes the leaf useless for 27 of this machine's 55 projects (`…job.hunter.video.data.hackernews.1` → "1"), so a project-grouped chart shows five bars all labelled "1". The rows are correct (grouping is by project id); only the label is ambiguous. Built to spec; M4 must disambiguate in the UI (path in the tooltip / the tree as the selector), not in the API.
 - 2026-08-12 M2: IMPLEMENTATION §2.1's verified record-type table and single-level `<project>/<session>.jsonl` layout both lag this machine's reality — 9 additional record types observed, and subagent transcripts live at `<project>/<uuid>/subagents/*.jsonl` (40% of files). Built what the data shows; details in the M1/M2 entries above.
 
 ## Awaiting maintainer
