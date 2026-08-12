@@ -115,13 +115,14 @@ function whereClauses(source: MetricSource, plan: Plan, p: Params): string[] {
 }
 
 /** Columns each source's base CTE must expose for the aggregates below. */
-function baseColumns(source: MetricSource, plan: Plan, p: Params): string {
+function baseColumns(source: MetricSource, plan: Plan, p: Params, bounds: boolean): string {
   if (source === "sessions")
     return `s.input_tokens, s.output_tokens, s.cache_read_tokens, s.est_cost_usd, s.turn_count,
        s.started_at, s.ended_at`;
   return `tc.is_error, tc.duration_ms, extract(epoch from tc.started_at) * 1000 as start_ms,
-       to_char(date_trunc('day', tc.started_at at time zone ${p.add(plan.tz)}), 'YYYY-MM-DD') as day,
-       ${bucketBounds(plan, p)}`;
+       to_char(date_trunc('day', tc.started_at at time zone ${p.add(plan.tz)}), 'YYYY-MM-DD') as day${
+         bounds ? `,\n       ${bucketBounds(plan, p)}` : ""
+       }`;
 }
 
 /**
@@ -140,14 +141,16 @@ function bucketBounds(plan: Plan, p: Params): string {
   );
 }
 
-function baseCte(source: MetricSource, plan: Plan, p: Params): string {
+/** `bounds` adds the bucket window, which only focus.time reads — every other
+ *  query would pay two date_trunc round trips per tool-call row for nothing. */
+function baseCte(source: MetricSource, plan: Plan, p: Params, bounds = false): string {
   const group = groupExprs(source, plan);
   // param order matters: the CTE's own params must be added before the outer
   // query's, so bucket/group/columns are built here in textual order.
   const label = `${group.label} as grp_label`;
   const key = `${group.key} as grp_key`;
   const bucket = `${bucketExpr(source, plan, p)} as bucket`;
-  const columns = baseColumns(source, plan, p);
+  const columns = baseColumns(source, plan, p, bounds);
   const where = whereClauses(source, plan, p);
   return `select ${label}, ${key}, ${bucket}, ${columns} from ${fromClause(source, plan)} where ${where.join(" and ")}`;
 }
@@ -223,7 +226,7 @@ export function rawValuesQuery(metrics: MetricDef[], plan: Plan): Sql {
 /** Raw tool-call intervals for focus.time (merged in core). */
 export function focusQuery(plan: Plan): Sql {
   const p = new Params();
-  const cte = baseCte("tool_calls", plan, p);
+  const cte = baseCte("tool_calls", plan, p, true);
   const bounds = keysetWhere(plan, p);
   return {
     text: `with base as (${cte})
