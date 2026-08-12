@@ -1,0 +1,71 @@
+{
+  "$comment": "Milestone gate ledger (runbook §Harness). Done is a file, not a claim: a gate flips to passing ONLY via `node scripts/gates.mjs pass <id>`, which requires the evidence artifact to exist on disk. Never edit statuses by hand; never weaken a gate.",
+  "gates": {
+    "M0": {
+      "scope": "T1.1-T1.6 scaffold + harness artifacts + init.sh + temp/ gitignored",
+      "gate": "pnpm check green; both dev servers serve hello pages; harness artifacts exist (asserted by scripts/assert-harness.mjs, not eyeballed)",
+      "artifact": "gates/M0.txt",
+      "status": "failing"
+    },
+    "M1": {
+      "scope": "T3.1-T3.8 algorithms + T2.2 parser/assembler in packages/core",
+      "gate": "core tests green, incl. oracle tests",
+      "artifact": "gates/M1.txt",
+      "status": "failing"
+    },
+    "M2": {
+      "scope": "T2.1 migration; T2.3 scanner/importer as BullMQ jobs; T2.4 /events (TRANSPORT=direct until M6); T2.5 hooks; seed/fixtures",
+      "gate": "ingest acceptance block in 06-verification.md passes on fixtures AND real data",
+      "artifact": "gates/M2.txt",
+      "status": "failing"
+    },
+    "M3": {
+      "scope": "full API (03-api.md) + cache + rate limit + swagger (LLM endpoints stubbed to LLM_UNAVAILABLE)",
+      "gate": "API acceptance block; e2e green",
+      "artifact": "gates/M3.txt",
+      "status": "failing"
+    },
+    "M4": {
+      "scope": "web app (04-web-app.md) complete, LLM panels behind the feature flag",
+      "gate": "web acceptance + ui-spec.mjs green on fixtures",
+      "artifact": "gates/M4.txt",
+      "status": "failing"
+    },
+    "M5": {
+      "scope": "observability: metrics, obs stack, obs-admin, verifier scripts, budgets, skills",
+      "gate": "obs acceptance; stress.mjs green; budgets board all-green or logged",
+      "artifact": "gates/M5.txt",
+      "status": "failing"
+    },
+    "M6": {
+      "scope": "Kafka becomes the default event path + services/scrubber (Python)",
+      "gate": "pipeline acceptance block in 06-verification.md, incl. the redaction test",
+      "artifact": "gates/M6.txt",
+      "status": "failing"
+    },
+    "M7": {
+      "scope": "ELT: abctl + Postgres->Postgres sync + Dagster marts (pipeline/), no credentials",
+      "gate": "ELT acceptance block (mart tests run in either mode)",
+      "artifact": "gates/M7.txt",
+      "status": "failing"
+    },
+    "M8": {
+      "scope": "LLM: provider abstraction (claude-cli default) + digest + /ask + MCP server; live smoke via claude-cli",
+      "gate": "LLM acceptance block incl. live smoke, MCP + ask-evals; features flag correct in all three provider states",
+      "artifact": "gates/M8.txt",
+      "status": "failing"
+    },
+    "M9": {
+      "scope": "local GitOps twin: kind + Gitea bootstrap + registry:2 + image-automation loop (T10.1-T10.3)",
+      "gate": "T10.1-T10.3 AC: tag push rolls the cluster, no kubectl",
+      "artifact": "gates/M9.txt",
+      "status": "failing"
+    },
+    "M10": {
+      "scope": "docs/DESIGN.md per IMPLEMENTATION §8 + CI workflows incl. ruff/pytest job + cloud-leg prep",
+      "gate": "CI runs green locally via the same pnpm scripts; prep artifacts committed",
+      "artifact": "gates/M10.txt",
+      "status": "failing"
+    }
+  }
+}

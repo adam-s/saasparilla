@@ -1,0 +1,14 @@
+{
+  "name": "saasparilla",
+  "private": true,
+  "packageManager": "pnpm@10.34.5",
+  "scripts": {
+    "check": "pnpm -r typecheck && pnpm -r lint && pnpm -r test",
+    "dev": "pnpm --parallel --filter ./apps/* dev",
+    "migrate": "pnpm --filter api migrate",
+    "seed": "node --experimental-strip-types tools/seed.ts",
+    "ingest": "pnpm --filter api ingest",
+    "gates": "node scripts/gates.mjs status",
+    "harness:assert": "node scripts/assert-harness.mjs"
+  }
+}

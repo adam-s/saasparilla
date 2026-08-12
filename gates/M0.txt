@@ -1,0 +1,30 @@
+M0 gate evidence — 2026-08-12T19:09:58Z
+
+## assert-harness
+PASS  gates.json parses and every gate has status+artifact
+PASS  .claude/settings.json has deny guardrails
+PASS  .claude/rules/build-protocol.md exists and is ≤100 lines
+PASS  temp/ is gitignored
+PASS  init.sh exists and is executable
+harness assert: all green
+
+## pnpm check (tail)
+packages/core test:    Start at  15:10:04
+packages/core test:    Duration  91ms (transform 16ms, setup 0ms, import 23ms, tests 1ms, environment 0ms)
+packages/core test: Done
+apps/api test:  Test Files  1 passed (1)
+apps/api test:       Tests  1 passed (1)
+apps/api test:    Start at  15:10:04
+apps/api test:    Duration  181ms (transform 20ms, setup 0ms, import 114ms, tests 1ms, environment 0ms)
+apps/api test: Done
+
+## dev-server smoke
+GET /healthz -> {"ok":true}
+GET :5173 -> 200
+
+## web build
+✓ built in 266ms
+[plugin builtin:vite-reporter] 
+
+## lint tripwire
+arbitrary-value errors: 1

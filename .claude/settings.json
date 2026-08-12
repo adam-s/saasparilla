@@ -1,0 +1,35 @@
+{
+  "$comment": "Deny-by-config guardrails for the autonomous build (runbook §Harness). Guardrails against accident, not a security boundary. The repo stays local: no push, no remotes, no history rewrites, no writes to ~/.claude (installing our own HTTP hook mid-build would poison the build — see runbook Forbidden).",
+  "permissions": {
+    "deny": [
+      "Bash(git push:*)",
+      "Bash(git remote:*)",
+      "Bash(git reset:*)",
+      "Bash(git checkout:*)",
+      "Bash(git switch:*)",
+      "Bash(git clean:*)",
+      "Bash(git rebase:*)",
+      "Bash(git filter-branch:*)",
+      "Write(~/.claude/**)",
+      "Edit(~/.claude/**)",
+      "Write(../**)",
+      "Edit(../**)"
+    ],
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git log:*)",
+      "Bash(git diff:*)",
+      "Bash(git show:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(pnpm check:*)",
+      "Bash(pnpm -r test:*)",
+      "Bash(pnpm gates:*)",
+      "Bash(node scripts/gates.mjs status)",
+      "Bash(node scripts/assert-harness.mjs)",
+      "Bash(docker compose ps:*)",
+      "Bash(docker compose logs:*)",
+      "Read(~/.claude/projects/**)"
+    ]
+  }
+}

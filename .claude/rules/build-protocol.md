@@ -1,0 +1,61 @@
+# Build protocol (standing rules — survive compaction; kickoff prompts do not)
+
+## Current milestone
+
+**M0** — scaffold + harness artifacts. Update this pointer at every
+milestone transition; it is the resume anchor after any compaction.
+
+## Session ritual (after every resume/compaction, before new work)
+
+1. `pwd` — confirm repo root.
+2. Read `temp/SCRATCH.md` + `gates.json` (`pnpm gates`).
+3. `git log --oneline -20`.
+4. `./init.sh` — brings the stack up, asserts harness.
+5. One end-to-end smoke before new work.
+
+## Gate ledger rule
+
+- `gates.json` is the only done-tracker. A gate flips ONLY via
+  `node scripts/gates.mjs pass <id>` after its evidence artifact
+  (`gates/<id>.txt`) is written by a real verifier run.
+- Never remove, weaken, or hand-edit gates or tests to go green — fix the
+  code, or log `## Blocked` in docs/product/DECISIONS.md and move on.
+- One T-task at a time: implement → verify → commit → next.
+- Milestone end: spawn a fresh-context Opus 5 subagent to adversarially
+  review the diff against the gate list BEFORE flipping the gate.
+
+## Decision protocol (never stop to ask)
+
+1. Resolve by precedence: AGENTS.md → docs/product/ → IMPLEMENTATION.md →
+   study tracks.
+2. Still open → smallest reasonable option (boring > clever, shadcn/Nest/
+   TanStack default > custom, less code > more).
+3. Append one line to docs/product/DECISIONS.md:
+   `- YYYY-MM-DD M<n>: <decision> — <reason>.`
+4. Continue. No TODO questions in code.
+
+## Scratch state
+
+- ONE scratch file: `temp/SCRATCH.md`, hard cap 100 lines — at the cap,
+  delete before adding. Durable knowledge → DECISIONS.md, BUILDLOG.md, or
+  code. No out-of-repo memory (AGENTS.md hard rule: never MEMORY.md).
+- Subagents: always `model: opus`, one narrow task each; have them report
+  what they looked at, not only what they found.
+
+## Forbidden (full list in docs/product/07-agent-runbook.md)
+
+- `git push`, remotes, history rewrites; paid API calls (claude-cli
+  plan-billed is the sanctioned LLM path, ≤10 live calls in M8).
+- `node tools/install-hooks.ts --write` against the LIVE
+  `~/.claude/settings.json` — temp copies only. The builder IS a Claude
+  Code session; a live HTTP hook poisons every later build action.
+- Committing anything derived from real transcripts (fixtures are
+  synthetic; privacy grep is the tripwire).
+- Editing docs/product/* except DECISIONS.md.
+
+## Cadence
+
+- Commit before every risky step; conventional messages + the co-author
+  line. Milestone commits list the gates passed.
+- Append one line per work session to docs/product/BUILDLOG.md
+  (date, milestone, what changed, gate status, token cost if known).

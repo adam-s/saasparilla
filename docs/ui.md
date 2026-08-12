@@ -47,6 +47,10 @@ it during T1.5:
    **Nova** ("reduced padding and margins") and **Rhea** ("compact, built
    for focused product interfaces") are the dashboard-shaped ones. Record
    the resolved code verbatim in this file and paste it into prompts.
+   **RESOLVED (M0, 2026-08-12):** `shadcn init -t vite -b radix -p rhea`
+   → `components.json` style `radix-rhea`, baseColor `neutral`,
+   cssVariables true, iconLibrary lucide. Preset codes are plain names
+   (`nova|vega|maia|lyra|mira|luma|sera|rhea`), not `base-style` pairs.
 4. **⚠ Pin the base and say it in writing: Base UI became shadcn's default
    2026-07-02, but LLM training data overwhelmingly encodes Radix idioms.**
    We pin `--base radix` (explicit, and note `chart.tsx` ships in four

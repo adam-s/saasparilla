@@ -1,0 +1,15 @@
+node_modules/
+dist/
+build/
+coverage/
+*.log
+.env
+.env.local
+.DS_Store
+
+# scratch state (runbook: ONE scratch file, gitignored, visible in IDE)
+temp/
+
+# real personal data never enters git
+fixtures/real/
+*.local.jsonl
