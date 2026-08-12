@@ -1,0 +1,68 @@
+M4 gate evidence — 2026-08-12 (draft; pass 2 verdict pending)
+
+Gate: "web acceptance + ui-spec.mjs green on fixtures"
+
+## what shipped
+
+apps/web: data layer (typed client + hand-rolled guards, TanStack Query
+hooks keyed by the request body, URL-backed range math), shell (sidebar
+with the compressed project tree, range picker, ingest freshness, theme
+toggle, per-route error boundaries), and four routes — Overview,
+/sessions, /p/:projectId, /s/:sessionId — per 04-web-app.md.
+
+apps/api: `hour` granularity for the focus heatmap (labels
+YYYY-MM-DDTHH:00, lexicographically ordered for the keyset cursor) and
+dashboard slot roles on GET /metadata/metrics, so the web bundle carries
+no metric id.
+
+packages/core: display formatters (01-domain.md §Display formats), shared
+so both web apps render a number identically.
+
+## verifiers
+
+- `pnpm check`: typecheck + lint + 130 api / 43 web / 113 core tests +
+  web build + metric-id grep. Green.
+- `pnpm ui-spec` (production preview build + live API): 42/42.
+- `node scripts/metric-id-grep.mjs`: 12 catalog ids absent from the build.
+
+## web acceptance (06-verification.md §Web)
+
+- KPI card value / delta / null states, and cost-vs-token delta polarity
+  — metric-card.test.tsx.
+- sessions table sort and filters mirrored into the URL, and the request
+  the API actually receives — sessions.test.tsx.
+- timeline error chip carries a destructive ring AND a non-color mark —
+  session-timeline.test.tsx.
+- a thrown route element caught by its boundary, shell still mounted —
+  route-error.test.tsx.
+- LLM panels (dark until M8): markdown with no raw-HTML pass-through, the
+  empty-digest copy, the executed query disclosed, a 422 repeated
+  verbatim, the rate-limit wording — llm-panels.test.tsx.
+
+## budgets
+
+- web.dom_nodes.scale_50_to_5k ≤ 1.25 → 1.01 (54 vs 1,904 stored
+  sessions, 51 rows either way).
+- web.script_ms.overview_1k_sessions ≤ 150 → 110-120 ms on the
+  production build (dev assets script for ~600 ms; the verifier refuses
+  to measure a dev server).
+
+## review pass 1 — 2 blockers, 8 majors, 11 minors, all fixed (e3ec076)
+
+B1 With the API down, five Overview panels loaded forever: every panel
+   gated on the catalog resolving and a parked TanStack query stays
+   "pending". Now API-down renders 7 panel errors and 0 stuck skeletons,
+   asserted.
+B2 "Leaf only" blanked every interior project node — it filtered
+   project.id EQ against a synthesized id, and core defines leaf-only as
+   the sum over LEAF descendants. Now an IN over the subtree's leaves;
+   ui-spec asserts the KPI card equals the API's own tree count.
+M3 Hour cells reported over 60 minutes of focus (intervals attributed
+   whole to their start bucket). Sub-day buckets now clip to the bucket
+   edge, computed in SQL. Real data: 0 of 219-262 cells over 3600 s
+   (was 7).
+M4-M10 script budget measured; per-route checks name the panels each
+   route owes and fail on a surviving skeleton; colors checked as
+   computed styles; slot coverage enumerated from the web's SLOT map;
+   the metric-id grep now exists; chart aria-label reported min 0 for
+   every series; ingest freshness timed the tab, not the ingest.
