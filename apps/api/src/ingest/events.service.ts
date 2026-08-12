@@ -1,0 +1,45 @@
+// Event intake shared by POST /events and POST /hooks. Idempotent on
+// insert_id: `on conflict do nothing` + the RETURNING trick tells us whether
+// this delivery was the first — that is the whole exactly-once story under
+// at-least-once delivery, and it costs one unique index.
+import { Inject, Injectable } from "@nestjs/common";
+import type { Pool } from "pg";
+import { PG_POOL } from "../db.ts";
+import { reduceHookPayload, type HookPayload } from "./hook-reduce.ts";
+
+export interface EventInput {
+  insertId: string;
+  type: string;
+  occurredAt: string;
+  payload: Record<string, unknown>;
+}
+
+@Injectable()
+export class EventsService {
+  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+
+  /** @returns true when this insertId was already present (deduped). */
+  async ingest(event: EventInput): Promise<boolean> {
+    const result = await this.pool.query(
+      `insert into events (insert_id, type, payload, occurred_at)
+       values ($1, $2, $3::jsonb, $4::timestamptz)
+       on conflict (insert_id) do nothing
+       returning id`,
+      [event.insertId, event.type, JSON.stringify(event.payload), event.occurredAt],
+    );
+    return result.rowCount === 0;
+  }
+
+  /**
+   * Hook intake: the raw Claude Code payload is REDUCED before the row is
+   * written — bodies (tool_input/tool_output/user_prompt/last_assistant_message)
+   * never reach Postgres. The reduction lives in hook-reduce.ts so the M6
+   * Python scrubber can be asserted to agree with it on a shared fixture.
+   */
+  async ingestHook(raw: HookPayload): Promise<{ stored: boolean; recognized: boolean }> {
+    const reduced = reduceHookPayload(raw);
+    if (reduced === null) return { stored: false, recognized: false };
+    const deduped = await this.ingest(reduced);
+    return { stored: !deduped, recognized: true };
+  }
+}

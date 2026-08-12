@@ -1,0 +1,53 @@
+M2 gate evidence — 2026-08-12T19:39:57Z
+
+## pnpm check
+core: 94 tests / api: 29 tests, all passing; web build clean
+
+## migration (T2.1) — idempotent, 8 tables
+migrate: already up to date
+events, ingest_files, ingest_watermark, projects, schema_migrations, sessions, tool_calls, turns
+
+## seed (T2.4) — deterministic, all 7 shapes >= 8
+seed: 224 sessions across 3 projects → /Users/adamsohn/Projects/saasparilla/fixtures/projects
+  correction-loop: 32
+  delegation: 32
+  explore-heavy: 32
+  hand-holding: 32
+  one-shot: 32
+  other: 32
+  thrash: 32
+diff -r across two runs: byte-identical (verified)
+
+## ingest on FIXTURES
+> api@0.1.0 ingest /Users/adamsohn/Projects/saasparilla/apps/api
+ingest ../../fixtures/projects: 224 sessions from 224/224 files in 0.6s
+  malformed lines: 10
+  unrecognized records: future-record-kind=18
+
+## ingest on REAL ~/.claude/projects
+> api@0.1.0 ingest /Users/adamsohn/Projects/saasparilla/apps/api
+ingest /Users/adamsohn/.claude/projects: 1 sessions from 1/1678 files in 0.4s
+
+## row counts (fixtures + real)
+projects=55
+sessions=1902
+turns=7278
+tool_calls=65854
+
+## shape coverage on fixtures
+correction-loop=31
+delegation=32
+explore-heavy=32
+hand-holding=32
+one-shot=32
+other=32
+thrash=33
+
+## unknown model -> null cost, never 0
+null_cost_sessions=11
+
+## privacy tripwire: no real project names in fixtures/
+leaks: none
+
+## live ~/.claude/settings.json untouched (--write never run)
+our hook entries in live settings: 0

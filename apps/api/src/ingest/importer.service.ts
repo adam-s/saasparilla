@@ -14,6 +14,16 @@ import {
 } from "core";
 import { projectFromDirName } from "./project-path.ts";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The transcript format is internal and can drift, so a field named `uuid` is
+ * not guaranteed to hold one. Anything else becomes null rather than failing
+ * the whole session's import on a type error.
+ */
+const asUuid = (value: string | null): string | null =>
+  value !== null && UUID_RE.test(value) ? value : null;
+
 export interface ImportResult {
   sessionId: string;
   turns: number;
@@ -35,7 +45,11 @@ export class ImporterService {
     malformedLines: number,
   ): Promise<ImportResult> {
     const assembled = assembleSession(records, malformedLines);
-    const sessionId = assembled.sessionId ?? fallbackSessionId;
+    const sessionId = asUuid(assembled.sessionId) ?? asUuid(fallbackSessionId);
+    if (sessionId === null)
+      throw new Error(
+        `no usable session UUID (record sessionId=${assembled.sessionId ?? "none"}, file=${fallbackSessionId})`,
+      );
     const client = await this.pool.connect();
     try {
       await client.query("begin");
@@ -135,7 +149,7 @@ export class ImporterService {
         [
           sessionId,
           turn.idx,
-          turn.promptUuid,
+          asUuid(turn.promptUuid),
           turn.promptChars,
           turn.startedAt,
           turn.endedAt,

@@ -1,0 +1,92 @@
+// The single error envelope (03-api.md §Error envelope). Messages are always
+// human-actionable: say what was wrong AND what is valid. INTERNAL never
+// leaks a stack trace.
+import {
+  type ArgumentsHost,
+  Catch,
+  type ExceptionFilter,
+  HttpException,
+  HttpStatus,
+  Logger,
+} from "@nestjs/common";
+import type { Request, Response } from "express";
+
+export type ErrorCode =
+  | "VALIDATION"
+  | "UNKNOWN_FIELD"
+  | "INVALID_METRIC"
+  | "INVALID_FILTER"
+  | "INVALID_CURSOR"
+  | "NOT_FOUND"
+  | "PAYLOAD_TOO_LARGE"
+  | "RATE_LIMITED"
+  | "UNSUPPORTED_MEDIA"
+  | "LLM_UNAVAILABLE"
+  | "INTERNAL";
+
+const STATUS: Record<ErrorCode, number> = {
+  VALIDATION: HttpStatus.BAD_REQUEST,
+  UNKNOWN_FIELD: HttpStatus.BAD_REQUEST,
+  INVALID_METRIC: HttpStatus.BAD_REQUEST,
+  INVALID_FILTER: HttpStatus.BAD_REQUEST,
+  INVALID_CURSOR: HttpStatus.BAD_REQUEST,
+  NOT_FOUND: HttpStatus.NOT_FOUND,
+  PAYLOAD_TOO_LARGE: HttpStatus.PAYLOAD_TOO_LARGE,
+  RATE_LIMITED: HttpStatus.TOO_MANY_REQUESTS,
+  UNSUPPORTED_MEDIA: HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+  LLM_UNAVAILABLE: HttpStatus.SERVICE_UNAVAILABLE,
+  INTERNAL: HttpStatus.INTERNAL_SERVER_ERROR,
+};
+
+export class ApiError extends HttpException {
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+    readonly details?: Record<string, unknown>,
+  ) {
+    super({ error: { code, message, ...(details === undefined ? {} : { details }) } }, STATUS[code]);
+  }
+}
+
+@Catch()
+export class ApiErrorFilter implements ExceptionFilter {
+  private readonly log = new Logger("ApiError");
+
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const ctx = host.switchToHttp();
+    const res = ctx.getResponse<Response>();
+    const req = ctx.getRequest<Request>();
+
+    if (exception instanceof ApiError) {
+      res.status(exception.getStatus()).json(exception.getResponse());
+      return;
+    }
+    if (exception instanceof HttpException) {
+      const body = exception.getResponse();
+      const status = exception.getStatus();
+      const message =
+        typeof body === "string"
+          ? body
+          : ((body as { message?: string | string[] }).message ?? exception.message);
+      const code: ErrorCode =
+        status === HttpStatus.NOT_FOUND
+          ? "NOT_FOUND"
+          : status === HttpStatus.PAYLOAD_TOO_LARGE
+            ? "PAYLOAD_TOO_LARGE"
+            : status === HttpStatus.UNSUPPORTED_MEDIA_TYPE
+              ? "UNSUPPORTED_MEDIA"
+              : status < 500
+                ? "VALIDATION"
+                : "INTERNAL";
+      res
+        .status(status)
+        .json({ error: { code, message: Array.isArray(message) ? message.join("; ") : message } });
+      return;
+    }
+
+    this.log.error(`${req.method} ${req.url}: ${(exception as Error).message}`, (exception as Error).stack);
+    res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
+      error: { code: "INTERNAL", message: "Internal error. Check the API logs for details." },
+    });
+  }
+}
