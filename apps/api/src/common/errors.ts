@@ -59,6 +59,11 @@ export class ApiErrorFilter implements ExceptionFilter {
     const req = ctx.getRequest<Request>();
 
     if (exception instanceof ApiError) {
+      // 03-api.md: a 429 carries Retry-After. The seconds ride in `details` so
+      // the guard stays a plain throw and the header lives at the one place
+      // that already owns the response.
+      const retryAfter = exception.details?.["retryAfterSeconds"];
+      if (typeof retryAfter === "number") res.setHeader("Retry-After", String(retryAfter));
       res.status(exception.getStatus()).json(exception.getResponse());
       return;
     }

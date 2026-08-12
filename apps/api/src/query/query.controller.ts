@@ -1,14 +1,20 @@
 // POST /query — the metric-query plane both frontends and the MCP tool use.
-import { Body, Controller, HttpCode, Post } from "@nestjs/common";
+import { Body, Controller, HttpCode, Post, UseGuards } from "@nestjs/common";
 import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { RateLimitGuard } from "../common/rate-limit.guard.ts";
+import { CacheService } from "./cache.service.ts";
 import { QueryService } from "./query.service.ts";
 import { validateQuery } from "./query.validate.ts";
 import type { QueryResponse } from "./query.types.ts";
 
 @ApiTags("query")
+@UseGuards(RateLimitGuard)
 @Controller()
 export class QueryController {
-  constructor(private readonly queries: QueryService) {}
+  constructor(
+    private readonly queries: QueryService,
+    private readonly cache: CacheService,
+  ) {}
 
   @Post("query")
   @HttpCode(200)
@@ -17,6 +23,10 @@ export class QueryController {
   async query(@Body() body: unknown): Promise<QueryResponse> {
     const req = validateQuery(body);
     const watermarkVersion = await this.queries.watermarkVersion();
-    return this.queries.execute(req, watermarkVersion);
+    // `fresh` is excluded from the key on purpose: a fresh read must overwrite
+    // the entry the cached reads use, not live in a key of its own.
+    const { fresh, ...keyable } = req;
+    const key = this.cache.key(watermarkVersion, { route: "POST /query", ...keyable });
+    return this.cache.through(key, fresh, () => this.queries.execute(req, watermarkVersion));
   }
 }

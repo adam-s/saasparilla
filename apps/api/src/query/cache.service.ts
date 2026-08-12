@@ -1,0 +1,75 @@
+// Read-through query cache: an in-process LruTtl (500 entries, 60 s) in front
+// of Redis (SETEX 300). Two properties are worth stating out loud:
+//
+// 1. Invalidation is free. The key carries the ingest watermark version, so a
+//    completed scan changes every key at once and stale entries simply age
+//    out. The cost is staleness bounded by the scan interval; the benefit is
+//    zero invalidation code, which is the part that usually has the bugs.
+// 2. Redis is best-effort. A Redis outage degrades to the in-process cache and
+//    then to Postgres — it must never turn a working query into a 500.
+import { Inject, Injectable, Logger } from "@nestjs/common";
+import type Redis from "ioredis";
+import { createHash } from "node:crypto";
+import { LruTtl } from "core";
+import { canonicalJson } from "../common/canonical-json.ts";
+import { REDIS } from "../redis.ts";
+
+const LRU_ENTRIES = 500;
+const LRU_TTL_MS = 60_000;
+const REDIS_TTL_S = 300;
+
+@Injectable()
+export class CacheService {
+  private readonly log = new Logger(CacheService.name);
+  private readonly lru = new LruTtl<string, string>(LRU_ENTRIES, LRU_TTL_MS);
+  /** Test-visible tallies; the real counters become Prometheus metrics in M5. */
+  hits = 0;
+  misses = 0;
+
+  constructor(@Inject(REDIS) private readonly redis: Redis) {}
+
+  key(watermarkVersion: number, request: unknown): string {
+    const digest = createHash("sha256").update(canonicalJson(request)).digest("hex");
+    return `q:${watermarkVersion}:${digest}`;
+  }
+
+  /**
+   * `fresh` skips the read but still writes: a client asking for fresh numbers
+   * should not also poison the next caller's hit rate.
+   */
+  async through<T>(key: string, fresh: boolean, compute: () => Promise<T>): Promise<T> {
+    if (!fresh) {
+      const cached = await this.read(key);
+      if (cached !== null) {
+        this.hits++;
+        return JSON.parse(cached) as T;
+      }
+    }
+    this.misses++;
+    const value = await compute();
+    await this.write(key, JSON.stringify(value));
+    return value;
+  }
+
+  private async read(key: string): Promise<string | null> {
+    const local = this.lru.get(key);
+    if (local !== undefined) return local;
+    try {
+      const remote = await this.redis.get(key);
+      if (remote !== null) this.lru.set(key, remote); // pull it forward
+      return remote;
+    } catch (e) {
+      this.log.warn(`cache read degraded to Postgres: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  private async write(key: string, value: string): Promise<void> {
+    this.lru.set(key, value);
+    try {
+      await this.redis.setex(key, REDIS_TTL_S, value);
+    } catch (e) {
+      this.log.warn(`cache write skipped: ${(e as Error).message}`);
+    }
+  }
+}

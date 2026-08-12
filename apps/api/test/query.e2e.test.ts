@@ -11,6 +11,8 @@ import { join } from "node:path";
 import { AppModule } from "../src/app.module.ts";
 import { ApiErrorFilter } from "../src/common/errors.ts";
 import { MAX_BODY_BYTES } from "../src/common/limits.ts";
+import { RateLimitGuard } from "../src/common/rate-limit.guard.ts";
+import { PoolStats } from "../src/db.ts";
 import { migrate } from "../migrations/migrate.ts";
 
 const ADMIN_URL =
@@ -98,6 +100,9 @@ beforeAll(async () => {
 
   process.env["DATABASE_URL"] = TEST_URL;
   process.env["INGEST_ENABLED"] = "false";
+  // the suite itself makes far more than 100 requests; the 429 test tightens
+  // the live guard back to the real limit for its own storm
+  process.env["RATE_LIMIT_PER_MIN"] = "100000";
 
   pool = new Pool({ connectionString: TEST_URL });
   await seed();
@@ -352,6 +357,87 @@ describe("POST /query — cursor pagination", () => {
     });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe("INVALID_CURSOR");
+  });
+});
+
+describe("POST /query — cache", () => {
+  const SEP = { granularity: null, start: "2026-09-01", end: "2026-09-30" };
+  const body = { metrics: ["sessions.count"], timeDimension: SEP };
+
+  it("serves a repeat query without touching Postgres, and fresh:true refreshes it", async () => {
+    const stats = app.get(PoolStats);
+    const first = await query(body);
+    expect(first.body.rows).toEqual([]);
+
+    const before = stats.queries;
+    const second = await query(body);
+    expect(second.body.rows).toEqual([]);
+    expect(stats.queries).toBe(before); // the whole point of the cache
+    try {
+      await pool.query(
+        `insert into sessions (id, project_id, started_at, ended_at, turn_count, input_tokens, output_tokens, cache_read_tokens)
+         values ($1,'p-beta','2026-09-15T10:00:00Z','2026-09-15T10:01:00Z',1,5,5,0)`,
+        [uuid(92)],
+      );
+      // still the cached answer: staleness is bounded by the TTL, not by
+      // invalidation code (the watermark version is what moves it)
+      const stale = await query(body);
+      expect(stale.body.rows).toEqual([]);
+
+      const fresh = await query({ ...body, fresh: true });
+      expect(fresh.body.rows).toEqual([{ "sessions.count": 1 }]);
+      expect(stats.queries).toBeGreaterThan(before);
+
+      // fresh bypasses the read but still POPULATES, so the next reader is hot
+      const afterFresh = stats.queries;
+      const warm = await query(body);
+      expect(warm.body.rows).toEqual([{ "sessions.count": 1 }]);
+      expect(stats.queries).toBe(afterFresh);
+    } finally {
+      await pool.query("delete from sessions where id = $1", [uuid(92)]);
+    }
+  });
+
+  it("keys on the request, so a different query is a different entry", async () => {
+    const other = await query({ ...body, metrics: ["tokens.total"] });
+    expect(other.body.rows).toEqual([]);
+    expect(other.body.annotations["tokens.total"]).toBeDefined();
+  });
+});
+
+describe("rate limiting", () => {
+  it("429s the 101st request in a minute and says when to retry", async () => {
+    const guard = app.get(RateLimitGuard);
+    const relaxed = guard.limit;
+    guard.limit = 100; // a fresh window: the counter is keyed by limit too
+    try {
+      for (let i = 0; i < 100; i++) {
+        const res = await http().get("/metadata/metrics");
+        expect(res.status).toBe(200);
+      }
+      const blocked = await http().get("/metadata/metrics");
+      expect(blocked.status).toBe(429);
+      expect(blocked.body.error.code).toBe("RATE_LIMITED");
+      expect(blocked.headers["retry-after"]).toBe("60");
+    } finally {
+      guard.limit = relaxed;
+    }
+  });
+
+  it("never rate-limits /hooks — a rejected hook is a lost event", async () => {
+    const guard = app.get(RateLimitGuard);
+    const relaxed = guard.limit;
+    guard.limit = 1;
+    try {
+      for (let i = 0; i < 5; i++) {
+        const res = await http().post("/hooks").send({ hook_event_name: "Stop", session_id: "s" });
+        expect(res.status).toBe(200);
+      }
+      expect((await http().get("/healthz")).status).toBeLessThan(500);
+      expect((await http().get("/perf/budgets")).status).toBe(200);
+    } finally {
+      guard.limit = relaxed;
+    }
   });
 });
 

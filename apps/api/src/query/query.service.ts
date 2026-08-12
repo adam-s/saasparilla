@@ -4,7 +4,7 @@
 // SQL, because those algorithms are the point of this project.
 import { Inject, Injectable } from "@nestjs/common";
 import type { Pool } from "pg";
-import { coverage, isDescendantPath, percentile, type Interval } from "core";
+import { coverage, isDescendantPath, LruTtl, percentile, type Interval } from "core";
 import { PG_POOL } from "../db.ts";
 import { FOCUS_MIN_MS, metricById, type MetricDef, type MetricSource } from "./metrics.catalog.ts";
 import { aggregateQuery, focusQuery, keysQuery, rawValuesQuery, type Plan } from "./query.sql.ts";
@@ -28,8 +28,13 @@ function keyOf(key: RowKey): string {
   return JSON.stringify([key.label, key.key, key.bucket]);
 }
 
+/** How long the ingest watermark version is trusted without re-reading it. */
+const WATERMARK_TTL_MS = 5_000;
+
 @Injectable()
 export class QueryService {
+  private readonly watermark = new LruTtl<string, number>(1, WATERMARK_TTL_MS);
+
   constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
 
   /** The bucketing timezone, echoed in every response (01-domain.md §Time). */
@@ -37,12 +42,22 @@ export class QueryService {
     return process.env["TZ"] ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
 
-  /** Cache keys are versioned by this, so a completed scan invalidates all. */
+  /**
+   * Cache keys are versioned by this, so a completed scan invalidates all of
+   * them at once. Held in-process for a few seconds because it is read on
+   * every request, including the ones a cache hit is supposed to answer with
+   * zero Postgres traffic; the added staleness is small next to the response
+   * cache's own 60 s.
+   */
   async watermarkVersion(): Promise<number> {
+    const cached = this.watermark.get("v");
+    if (cached !== undefined) return cached;
     const res = await this.pool.query<{ version: string }>(
       "select version from ingest_watermark where id = 1",
     );
-    return toNumber(res.rows[0]?.version) ?? 0;
+    const version = toNumber(res.rows[0]?.version) ?? 0;
+    this.watermark.set("v", version);
+    return version;
   }
 
   async execute(req: QueryRequest, watermarkVersion: number): Promise<QueryResponse> {

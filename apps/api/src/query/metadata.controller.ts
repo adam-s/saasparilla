@@ -1,12 +1,14 @@
 // GET /metadata/* — the self-describing surface. The web apps hardcode no
 // metric ids, no units, and no tooltip text: they read them from here, so the
 // catalog in metrics.catalog.ts is the single source of truth for both.
-import { Controller, Get } from "@nestjs/common";
+import { Controller, Get, UseGuards } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import { RateLimitGuard } from "../common/rate-limit.guard.ts";
 import { catalog, type CatalogEntry } from "./metrics.catalog.ts";
 import { resolveProvider, type ProviderName } from "../llm/provider.ts";
 
 @ApiTags("metadata")
+@UseGuards(RateLimitGuard)
 @Controller("metadata")
 export class MetadataController {
   @Get("metrics")

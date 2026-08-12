@@ -2,9 +2,10 @@
 // so /ask answers 503 LLM_UNAVAILABLE. /digest/latest deliberately does NOT:
 // 03-api.md keeps digest history readable without a provider, and "none yet"
 // is `{ digest: null }`, never a 404 and never an error.
-import { Body, Controller, Get, Post } from "@nestjs/common";
+import { Body, Controller, Get, Post, UseGuards } from "@nestjs/common";
 import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { ApiError } from "../common/errors.ts";
+import { RateLimit, RateLimitGuard } from "../common/rate-limit.guard.ts";
 import { resolveProvider } from "./provider.ts";
 
 export interface Digest {
@@ -17,6 +18,7 @@ export interface Digest {
 const ALLOWED_ASK_FIELDS = new Set(["question"]);
 
 @ApiTags("llm")
+@UseGuards(RateLimitGuard)
 @Controller()
 export class LlmController {
   @Get("digest/latest")
@@ -29,6 +31,7 @@ export class LlmController {
   }
 
   @Post("ask")
+  @RateLimit(10) // 03-api.md gives /ask its own, tighter window: model calls cost
   @ApiOperation({ summary: "Natural-language question → answer + the /query body that backs it" })
   @ApiResponse({ status: 503, description: "LLM_UNAVAILABLE when no provider resolved" })
   ask(@Body() body: Record<string, unknown>): never {

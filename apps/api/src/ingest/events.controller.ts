@@ -2,9 +2,10 @@
 // intake). /hooks answers 200 {} for anything that parses as JSON — never a
 // 5xx for a weird-but-JSON payload — and its body must never contain fields
 // that could steer the Claude Code session that sent it.
-import { Body, Controller, HttpCode, Logger, Post } from "@nestjs/common";
+import { Body, Controller, HttpCode, Logger, Post, UseGuards } from "@nestjs/common";
 import { ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { ApiError } from "../common/errors.ts";
+import { RateLimitGuard } from "../common/rate-limit.guard.ts";
 import { EventsService } from "./events.service.ts";
 import type { HookPayload } from "./hook-reduce.ts";
 
@@ -19,6 +20,9 @@ export class EventsController {
 
   constructor(private readonly events: EventsService) {}
 
+  // Guarded per method, not per controller: /hooks must never 429 — a rejected
+  // hook is a lost live event, and its Claude Code caller cannot retry.
+  @UseGuards(RateLimitGuard)
   @Post("events")
   @HttpCode(202)
   @ApiOperation({ summary: "Generic event intake, idempotent on insertId" })
