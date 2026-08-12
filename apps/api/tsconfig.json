@@ -2,6 +2,10 @@
   "compilerOptions": {
     "module": "commonjs",
     "moduleResolution": "node",
+    // .ts-extension imports so `node --experimental-strip-types` can run the
+    // CLIs directly; rewritten to .js in the nest build output.
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
     "target": "ES2023",
     "lib": ["ES2023"],
     "experimentalDecorators": true,
@@ -13,9 +17,11 @@
     "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
+    "rootDir": "src",
     "outDir": "dist",
-    "sourceMap": true,
-    "incremental": true
+    // no `incremental`: a stale .tsbuildinfo silently skips emit after dist is
+    // deleted, which looks like a build that "succeeded" and produced nothing.
+    "sourceMap": true
   },
   "include": ["src"],
   "exclude": ["node_modules", "dist"]

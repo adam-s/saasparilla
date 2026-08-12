@@ -1,6 +1,7 @@
 // Complexity: parse O(lines); assemble O(records) single pass with a Map of
-// pending tool_use blocks. Fixtures are hand-written synthetic JSONL —
-// never captured from real transcripts (privacy hard rule).
+// pending tool_use blocks (turn attachment is O(1) — idx is the array index).
+// Fixtures are hand-written synthetic JSONL — never captured from real
+// transcripts (privacy hard rule).
 import { describe, expect, it } from "vitest";
 import { assembleFromText, assembleSession } from "../transcript/assemble.ts";
 import { parseFile, parseLine } from "../transcript/parse.ts";
@@ -164,6 +165,80 @@ describe("assembleSession", () => {
       ),
     );
     expect(s.outputTokens).toBe(35); // not 45
+  });
+
+  it("keeps tool calls emitted before the first prompt (resumed transcript)", () => {
+    const s = assembleFromText(
+      jsonl(
+        toolUse(T0, "toolu_pre", "Read"), // assistant activity, no prompt yet
+        toolResult(T1, "toolu_pre"),
+        prompt(T2, "now a real prompt"),
+        assistant(T3),
+      ),
+    );
+    expect(s.turns).toHaveLength(1);
+    expect(s.turns[0]!.toolCalls.map((c) => c.id)).toContain("toolu_pre");
+  });
+
+  it("closes a call from toolUseResult alone when exactly one is pending", () => {
+    const s = assembleFromText(
+      jsonl(
+        prompt(T0, "go"),
+        toolUse(T1, "toolu_solo", "Bash"),
+        // a tool-result record carrying no tool_result block
+        { type: "user", timestamp: T2, toolUseResult: { durationMs: 777 }, message: { role: "user", content: [] } },
+      ),
+    );
+    expect(s.turns[0]!.toolCalls[0]!.durationMs).toBe(777);
+  });
+
+  it("leaves calls pending rather than mis-attributing when two are open", () => {
+    const s = assembleFromText(
+      jsonl(
+        prompt(T0, "go"),
+        toolUse(T1, "toolu_a", "Bash"),
+        toolUse(T2, "toolu_b", "Read"),
+        { type: "user", timestamp: T3, toolUseResult: { durationMs: 777 }, message: { role: "user", content: [] } },
+      ),
+    );
+    // both close at EOF as interrupted, neither borrows the other's duration
+    expect(s.turns[0]!.toolCalls.map((c) => c.durationMs)).toEqual([null, null]);
+  });
+
+  it("a user-set custom-title outranks the model's ai-title", () => {
+    const s = assembleFromText(
+      jsonl(
+        { type: "ai-title", aiTitle: "model guess" },
+        { type: "custom-title", customTitle: "my own name" },
+        prompt(T0, "go"),
+      ),
+    );
+    expect(s.title).toBe("my own name");
+  });
+
+  it("a later ai-title does not overwrite a custom title", () => {
+    const s = assembleFromText(
+      jsonl(
+        { type: "custom-title", customTitle: "my own name" },
+        { type: "ai-title", aiTitle: "model guess" },
+        prompt(T0, "go"),
+      ),
+    );
+    expect(s.title).toBe("my own name");
+  });
+
+  it("record types observed 2026-08-12 are known, not drift", () => {
+    const s = assembleFromText(
+      jsonl(
+        prompt(T0, "go"),
+        { type: "mode", mode: "normal" },
+        { type: "permission-mode", permissionMode: "default" },
+        { type: "pr-link", prNumber: 1 },
+        { type: "worktree-state" },
+        { type: "system", subtype: "model_refusal_fallback" },
+      ),
+    );
+    expect(s.unrecognizedByType).toEqual({});
   });
 
   it("captures title, model, branch, version, session bounds", () => {

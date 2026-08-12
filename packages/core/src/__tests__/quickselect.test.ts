@@ -81,4 +81,9 @@ describe("percentile", () => {
     expect(() => percentile([1], -1)).toThrow(RangeError);
     expect(() => percentile([1], 101)).toThrow(RangeError);
   });
+
+  it("rejects NaN/Infinity p (both range comparisons are false for NaN)", () => {
+    expect(() => percentile([1, 2, 3], Number.NaN)).toThrow(RangeError);
+    expect(() => percentile([1, 2, 3], Number.POSITIVE_INFINITY)).toThrow(RangeError);
+  });
 });

@@ -53,11 +53,25 @@ export interface AiTitleRecord extends RawRecord {
   aiTitle?: string;
 }
 
+/** A user-set session title; outranks the model-generated ai-title. */
+export interface CustomTitleRecord extends RawRecord {
+  type: "custom-title";
+  customTitle?: string;
+}
+
 export const isUserRecord = (r: RawRecord): r is UserRecord => r.type === "user";
 export const isAssistantRecord = (r: RawRecord): r is AssistantRecord => r.type === "assistant";
 export const isAiTitleRecord = (r: RawRecord): r is AiTitleRecord => r.type === "ai-title";
+export const isCustomTitleRecord = (r: RawRecord): r is CustomTitleRecord =>
+  r.type === "custom-title";
 
-/** Types we understand; anything else counts into unrecognizedByType. */
+/**
+ * Types we understand; anything else counts into unrecognizedByType, and a
+ * rising count is the Claude-Code-schema-drift alarm. The second group was
+ * observed on this machine 2026-08-12 and is absent from IMPLEMENTATION.md
+ * §2.1's original table — listed here (rather than left "unrecognized") so
+ * the alarm stays a signal instead of a permanently-high constant.
+ */
 export const KNOWN_RECORD_TYPES: ReadonlySet<string> = new Set([
   "user",
   "assistant",
@@ -67,4 +81,14 @@ export const KNOWN_RECORD_TYPES: ReadonlySet<string> = new Set([
   "file-history-delta",
   "ai-title",
   "last-prompt",
+  // observed 2026-08-12, all ignored except custom-title
+  "custom-title", // { customTitle }
+  "mode", // { mode: "normal" }
+  "system", // { subtype, direction, content } — e.g. refusal fallbacks
+  "bridge-session",
+  "frame-link",
+  "pr-link", // { prNumber, prUrl, prRepository }
+  "relocated", // { relocatedCwd }
+  "worktree-state",
+  "permission-mode",
 ]);

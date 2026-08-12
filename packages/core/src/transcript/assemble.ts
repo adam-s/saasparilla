@@ -15,6 +15,7 @@ import {
   KNOWN_RECORD_TYPES,
   isAiTitleRecord,
   isAssistantRecord,
+  isCustomTitleRecord,
   isUserRecord,
 } from "./records.ts";
 import { countNonEmptyLines, parseFile } from "./parse.ts";
@@ -76,8 +77,19 @@ export function assembleSession(records: RawRecord[], malformedLines = 0): Assem
   const folded = new Map<string, ReturnType<typeof usageTotals>>();
   let lastMainTs: number | null = null;
   let lastTs: number | null = null;
+  let customTitleSeen = false;
 
   const currentTurn = (): AssembledTurn | null => s.turns[s.turns.length - 1] ?? null;
+
+  // idx IS the array index, so this is O(1). turnIdx -1 means the call was
+  // emitted before any prompt (resumed/compacted transcript); those are
+  // buffered and folded into turn 0 at the end — turn 0 may not exist yet
+  // when such a call closes.
+  const preTurnCalls: AssembledToolCall[] = [];
+  const attach = (turnIdx: number, call: AssembledToolCall): void => {
+    if (turnIdx < 0) preTurnCalls.push(call);
+    else s.turns[turnIdx]?.toolCalls.push(call);
+  };
 
   for (const record of records) {
     const ts = record.timestamp !== undefined ? Date.parse(record.timestamp) : NaN;
@@ -98,7 +110,15 @@ export function assembleSession(records: RawRecord[], malformedLines = 0): Assem
       continue;
     }
     if (isAiTitleRecord(record)) {
-      if (record.aiTitle !== undefined) s.title = record.aiTitle;
+      // a user-set custom title outranks the model-generated one
+      if (record.aiTitle !== undefined && !customTitleSeen) s.title = record.aiTitle;
+      continue;
+    }
+    if (isCustomTitleRecord(record)) {
+      if (record.customTitle !== undefined && record.customTitle !== "") {
+        s.title = record.customTitle;
+        customTitleSeen = true;
+      }
       continue;
     }
 
@@ -134,18 +154,22 @@ export function assembleSession(records: RawRecord[], malformedLines = 0): Assem
       if (turn !== null) {
         turn.inputTokens += delta.input;
         turn.outputTokens += delta.output;
-        for (const block of contentBlocks(record.message?.content)) {
-          if (block.type === "tool_use" && block.id !== undefined) {
-            const input = block.input ?? {};
-            const filePath = typeof input["file_path"] === "string" ? input["file_path"] : null;
-            pending.set(block.id, {
-              id: block.id,
-              name: block.name ?? "(unknown)",
-              filePath,
-              startedAt: recordTs ?? turn.startedAt,
-              turnIdx: turn.idx,
-            });
-          }
+      }
+      // Collected even before the first turn: a resumed or compacted
+      // transcript can open with assistant activity, and dropping those calls
+      // would understate every session tool count. turnIdx -1 means
+      // "before any prompt" and is attached to turn 0 at the end.
+      for (const block of contentBlocks(record.message?.content)) {
+        if (block.type === "tool_use" && block.id !== undefined) {
+          const input = block.input ?? {};
+          const filePath = typeof input["file_path"] === "string" ? input["file_path"] : null;
+          pending.set(block.id, {
+            id: block.id,
+            name: block.name ?? "(unknown)",
+            filePath,
+            startedAt: recordTs ?? turn?.startedAt ?? s.startedAt,
+            turnIdx: turn?.idx ?? -1,
+          });
         }
       }
       if (recordTs !== null) lastMainTs = recordTs;
@@ -158,11 +182,21 @@ export function assembleSession(records: RawRecord[], malformedLines = 0): Assem
       if (record.isSidechain === true) continue; // sidechain results/prompts: totals only
 
       if (isToolResultRecord(record)) {
-        for (const block of contentBlocks(record.message?.content)) {
-          if (block.type !== "tool_result" || block.tool_use_id === undefined) continue;
-          const open = pending.get(block.tool_use_id);
+        const blocks = contentBlocks(record.message?.content).filter(
+          (b) => b.type === "tool_result" && b.tool_use_id !== undefined,
+        );
+        // A toolUseResult with no tool_result block (a documented-optional
+        // shape) still closes the call when exactly one is open — with one
+        // candidate there is nothing to guess at. Two or more: leave them
+        // pending rather than mis-attribute.
+        if (blocks.length === 0 && record.toolUseResult !== undefined && pending.size === 1) {
+          const onlyId = [...pending.keys()][0]!;
+          blocks.push({ type: "tool_result", tool_use_id: onlyId });
+        }
+        for (const block of blocks) {
+          const open = pending.get(block.tool_use_id!);
           if (open === undefined) continue;
-          pending.delete(block.tool_use_id);
+          pending.delete(block.tool_use_id!);
           const durationMs =
             record.toolUseResult?.durationMs ??
             (recordTs !== null ? Math.max(0, recordTs - open.startedAt) : null);
@@ -174,7 +208,7 @@ export function assembleSession(records: RawRecord[], malformedLines = 0): Assem
             durationMs,
             isError: block.is_error ?? false,
           };
-          s.turns.find((t) => t.idx === open.turnIdx)?.toolCalls.push(call);
+          attach(open.turnIdx, call);
         }
         if (recordTs !== null) lastMainTs = recordTs;
         continue;
@@ -212,8 +246,10 @@ export function assembleSession(records: RawRecord[], malformedLines = 0): Assem
       durationMs: null,
       isError: false,
     };
-    s.turns.find((t) => t.idx === open.turnIdx)?.toolCalls.push(call);
+    attach(open.turnIdx, call);
   }
+  // with no turns at all there is nowhere in the schema to hang them
+  if (preTurnCalls.length > 0) s.turns[0]?.toolCalls.push(...preTurnCalls);
   const last = currentTurn();
   if (last !== null && last.endedAt === null) last.endedAt = lastMainTs ?? last.startedAt;
   for (const turn of s.turns) turn.toolCalls.sort((a, b) => a.startedAt - b.startedAt);

@@ -48,7 +48,8 @@ export function quickselect(xs: number[], k: number): number {
  */
 export function percentile(xs: number[], p: number): number {
   if (xs.length === 0) throw new RangeError("percentile on empty array");
-  if (p < 0 || p > 100) throw new RangeError(`p=${p} outside [0, 100]`);
+  // `p < 0 || p > 100` alone lets NaN through both comparisons
+  if (!Number.isFinite(p) || p < 0 || p > 100) throw new RangeError(`p=${p} outside [0, 100]`);
   const copy = [...xs];
   const rank = (p / 100) * (copy.length - 1);
   const lower = Math.floor(rank);

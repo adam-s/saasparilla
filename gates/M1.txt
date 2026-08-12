@@ -1,0 +1,22 @@
+M1 gate evidence — 2026-08-12T19:34:24Z
+
+## core typecheck
+
+(exit 0)
+
+## core tests (incl. oracle tests)
+ Test Files  10 passed (10)
+      Tests  94 passed (94)
+   Duration  238ms (transform 325ms, setup 0ms, import 435ms, tests 233ms, environment 1ms)
+
+## oracle/property tests present
+heap.test.ts
+intervals.test.ts
+quickselect.test.ts
+sliding-window.test.ts
+
+## adversarial review blockers, all fixed
+B1 sliding-window under-count (ring sized buckets+1) — regression test 'never under-counts: the 100/min rate-limiter case'
+B2 intervals oracle test missing — added cell-oracle + invariant property tests
+B3 pricing spec divergence unlogged — DECISIONS.md entries added (verified rates, fable-vs-opus rule, mythos)
+minors 4-8: Conflicts entry logged; O(1) turn attach; pre-turn tool calls kept; lone-pending toolUseResult close; percentile NaN guard

@@ -6,19 +6,34 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "dev": "nest start --watch",
+    "migrate": "node --env-file-if-exists=.env --experimental-strip-types migrations/migrate.ts",
+    "ingest": "nest build && node --env-file-if-exists=.env dist/ingest/ingest-cli.js",
     "build": "nest build",
     "start": "node dist/main.js"
   },
   "dependencies": {
+    "@nestjs/bullmq": "^11.0.5",
     "@nestjs/common": "^11.1.29",
+    "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.1.29",
     "@nestjs/platform-express": "^11.1.29",
+    "@nestjs/swagger": "^11.4.6",
+    "@nestjs/terminus": "^11.1.1",
+    "bullmq": "^6.1.0",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "core": "workspace:*",
+    "ioredis": "^6.0.0",
+    "pg": "^8.23.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
   },
   "devDependencies": {
     "@nestjs/cli": "^11.0.24",
     "@types/node": "^26.2.0",
+    "@types/pg": "^8.21.0",
+    "@types/supertest": "^7.2.1",
+    "supertest": "^7.2.2",
     "typescript": "~5.9.3",
     "vitest": "^4.1.10"
   }

@@ -11,7 +11,7 @@
       "scope": "T3.1-T3.8 algorithms + T2.2 parser/assembler in packages/core",
       "gate": "core tests green, incl. oracle tests",
       "artifact": "gates/M1.txt",
-      "status": "failing"
+      "status": "passing"
     },
     "M2": {
       "scope": "T2.1 migration; T2.3 scanner/importer as BullMQ jobs; T2.4 /events (TRANSPORT=direct until M6); T2.5 hooks; seed/fixtures",

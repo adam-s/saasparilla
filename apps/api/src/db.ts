@@ -1,0 +1,44 @@
+// pg Pool as a Nest provider. One pool per process; the query counter exists
+// so tests can assert cache hits (a second identical /query must not reach
+// Postgres) without mocking the driver.
+import { Global, Module, type OnModuleDestroy } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { Pool } from "pg";
+
+export const PG_POOL = "PG_POOL";
+
+export class PoolStats {
+  queries = 0;
+}
+
+@Global()
+@Module({
+  providers: [
+    PoolStats,
+    {
+      provide: PG_POOL,
+      inject: [ConfigService, PoolStats],
+      useFactory: (config: ConfigService, stats: PoolStats): Pool => {
+        const pool = new Pool({
+          connectionString: config.getOrThrow<string>("DATABASE_URL"),
+          max: Number(config.get("PG_POOL_MAX") ?? 10),
+        });
+        const query = pool.query.bind(pool);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- pg's query() is heavily overloaded; the passthrough keeps every signature
+        pool.query = ((...args: any[]) => {
+          stats.queries++;
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument
+          return (query as any)(...args);
+        }) as typeof pool.query;
+        return pool;
+      },
+    },
+  ],
+  exports: [PG_POOL, PoolStats],
+})
+export class DbModule implements OnModuleDestroy {
+  constructor(private readonly pool: Pool) {}
+  async onModuleDestroy(): Promise<void> {
+    await this.pool.end();
+  }
+}
