@@ -42,7 +42,10 @@ function timeColumn(source: MetricSource): string {
 function bucketExpr(source: MetricSource, plan: Plan, p: Params): string {
   const granularity = plan.req.timeDimension.granularity;
   if (granularity === null) return `''::text`;
-  return `to_char(date_trunc('${granularity}', ${timeColumn(source)} at time zone ${p.add(plan.tz)}), 'YYYY-MM-DD')`;
+  // Labels stay lexicographically ordered, which is what the keyset cursor
+  // compares. Hour buckets carry the hour; coarser ones are plain dates.
+  const format = granularity === "hour" ? `'YYYY-MM-DD"T"HH24:00'` : `'YYYY-MM-DD'`;
+  return `to_char(date_trunc('${granularity}', ${timeColumn(source)} at time zone ${p.add(plan.tz)}), ${format})`;
 }
 
 function groupExprs(source: MetricSource, plan: Plan): { label: string; key: string } {

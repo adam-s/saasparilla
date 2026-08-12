@@ -50,7 +50,7 @@ export class QueryController {
           type: "object",
           required: ["start", "end"],
           properties: {
-            granularity: { type: "string", nullable: true, enum: ["day", "week", "month"] },
+            granularity: { type: "string", nullable: true, enum: ["hour", "day", "week", "month"] },
             start: { type: "string", example: "2026-05-01" },
             end: { type: "string", example: "2026-08-12" },
           },

@@ -71,9 +71,14 @@ describe("metric catalog", () => {
       "panel.shapes",
       "panel.toolErrors",
       "panel.tools",
-      "series.tokens.cacheRead",
-      "series.tokens.output",
-      "series.tokens.total",
+      "series.tokensCacheRead",
+      "series.tokensOutput",
+      "series.tokensTotal",
     ]);
+  });
+
+  it("keeps metric ids out of slot names (the web-bundle grep would trip)", () => {
+    for (const [role, id] of Object.entries(METRIC_ROLES))
+      expect(role.includes(id), `${role} contains ${id}`).toBe(false);
   });
 });

@@ -5,6 +5,13 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* A named height for the one scroll container the app owns: the virtualized
+   session timeline. Declared here so components stay free of arbitrary values
+   (eslint tailwindcss/no-arbitrary-value). */
+@utility h-timeline {
+    max-height: 70vh;
+}
+
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: 'Inter Variable', sans-serif;
@@ -67,11 +74,16 @@
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
+    /* Categorical series slots, light surface. The neutral preset ships five
+       greys, which cannot encode identity; these are the validated
+       blue/orange/aqua/yellow/magenta order (dataviz palette, adjacent-pair
+       CVD ΔE 9.1, normal-vision 19.6). Never cycled, never reordered — a slot
+       is an entity's identity across every panel. */
+    --chart-1: oklch(0.575 0.163 255.5);
+    --chart-2: oklch(0.671 0.175 40.6);
+    --chart-3: oklch(0.669 0.141 162.1);
+    --chart-4: oklch(0.764 0.161 75.1);
+    --chart-5: oklch(0.716 0.141 357.4);
     --radius: 0.625rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
@@ -102,11 +114,13 @@
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
+    /* Same five hues re-stepped for the dark surface (a flipped light palette
+       fails the dark lightness band) — all five clear 3:1 on this background. */
+    --chart-1: oklch(0.622 0.161 255.1);
+    --chart-2: oklch(0.622 0.173 40.1);
+    --chart-3: oklch(0.621 0.128 163.1);
+    --chart-4: oklch(0.670 0.143 73.2);
+    --chart-5: oklch(0.622 0.171 0.8);
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: oklch(0.488 0.243 264.376);

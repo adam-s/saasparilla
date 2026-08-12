@@ -3,7 +3,9 @@
 // cache key never have to think about "absent vs default".
 import type { GroupByDim } from "./metrics.catalog.ts";
 
-export type Granularity = "day" | "week" | "month";
+/** `hour` exists for the Overview focus heatmap (24 cells per day); the coarser
+ *  buckets label as YYYY-MM-DD, hour labels as YYYY-MM-DDTHH:00 (local). */
+export type Granularity = "hour" | "day" | "week" | "month";
 export type FilterOp = "EQ" | "IN" | "GTE" | "LTE" | "DESCENDANT_OF";
 
 export type FilterField =

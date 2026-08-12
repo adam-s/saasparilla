@@ -32,7 +32,7 @@ const TOP_LEVEL = new Set([
   "fresh",
 ]);
 const GROUP_BYS: GroupByDim[] = ["project", "model", "tool", "shape"];
-const GRANULARITIES: Granularity[] = ["day", "week", "month"];
+const GRANULARITIES: Granularity[] = ["hour", "day", "week", "month"];
 
 /** field → the ops it accepts. The op table IS the filter contract. */
 const FIELD_OPS: Record<FilterField, FilterOp[]> = {
@@ -174,7 +174,7 @@ function validateTimeDimension(raw: unknown): QueryRequest["timeDimension"] {
   if (!isRecord(raw))
     throw new ApiError(
       "VALIDATION",
-      "timeDimension is required: { granularity: day|week|month|null, start: YYYY-MM-DD, end: YYYY-MM-DD }.",
+      "timeDimension is required: { granularity: hour|day|week|month|null, start: YYYY-MM-DD, end: YYYY-MM-DD }.",
       { field: "timeDimension" },
     );
   rejectUnknown(raw, new Set(["granularity", "start", "end"]), "timeDimension");

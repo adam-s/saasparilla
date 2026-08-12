@@ -25,7 +25,7 @@ export default defineConfig([
   // output that `shadcn add` re-clobbers; the gate is for code we author.
   {
     files: ['**/*.{ts,tsx}'],
-    ignores: ['src/components/ui/**', 'src/components/blocks/**', 'src/hooks/**'],
+    ignores: ['src/components/ui/**', 'src/hooks/**'],
     plugins: { tailwindcss },
     rules: {
       'tailwindcss/no-arbitrary-value': 'error',
@@ -35,7 +35,7 @@ export default defineConfig([
     },
   },
   {
-    files: ['src/components/ui/**', 'src/components/blocks/**', 'src/hooks/**'],
+    files: ['src/components/ui/**', 'src/hooks/**'],
     rules: {
       'react-refresh/only-export-components': 'off',
       'react-hooks/set-state-in-effect': 'off',

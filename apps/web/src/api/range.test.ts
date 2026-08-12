@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { granularityFor, isRangeKey, previousWindow, windowFor } from "./range"
+import { bucketsIn, granularityFor, isRangeKey, previousWindow, windowFor } from "./range"
 
 const AUG_12 = new Date(2026, 7, 12)
 
@@ -32,6 +32,34 @@ describe("previousWindow", () => {
 
   it("has no previous period for All", () => {
     expect(previousWindow("all", { start: "2025-01-01", end: "2026-08-12" })).toBeNull()
+  })
+})
+
+describe("bucketsIn", () => {
+  it("lists every day in the window", () => {
+    const days = bucketsIn({ start: "2026-08-10", end: "2026-08-12" }, "day")
+    expect(days).toEqual(["2026-08-10", "2026-08-11", "2026-08-12"])
+  })
+
+  it("snaps weeks back to Monday, like date_trunc", () => {
+    // 2026-08-12 is a Wednesday; its week bucket is Monday 2026-08-10.
+    expect(bucketsIn({ start: "2026-07-29", end: "2026-08-12" }, "week")).toEqual([
+      "2026-07-27",
+      "2026-08-03",
+      "2026-08-10",
+    ])
+  })
+
+  it("snaps months to the 1st", () => {
+    expect(bucketsIn({ start: "2026-06-15", end: "2026-08-02" }, "month")).toEqual([
+      "2026-06-01",
+      "2026-07-01",
+      "2026-08-01",
+    ])
+  })
+
+  it("returns the single bucket a same-day window falls in", () => {
+    expect(bucketsIn({ start: "2026-08-12", end: "2026-08-12" }, "week")).toEqual(["2026-08-10"])
   })
 })
 

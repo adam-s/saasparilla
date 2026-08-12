@@ -3,7 +3,8 @@
 
 export type MetricUnit = "count" | "tokens" | "usd" | "seconds" | "ratio"
 export type GroupByDim = "project" | "model" | "tool" | "shape"
-export type Granularity = "day" | "week" | "month"
+/** `hour` exists for the focus heatmap; it labels buckets YYYY-MM-DDTHH:00. */
+export type Granularity = "hour" | "day" | "week" | "month"
 
 export interface CatalogEntry {
   id: string

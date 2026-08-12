@@ -179,9 +179,11 @@ export const METRIC_ROLES = {
   "kpi.cost": "cost.estimated",
   "kpi.sessions": "sessions.count",
   "kpi.focus": "focus.time",
-  "series.tokens.total": "tokens.total",
-  "series.tokens.output": "tokens.output",
-  "series.tokens.cacheRead": "tokens.cache_read",
+  // Slot names deliberately avoid containing a metric id as a substring — CI
+  // greps the web bundle for one, and "series.tokens.total" would trip it.
+  "series.tokensTotal": "tokens.total",
+  "series.tokensOutput": "tokens.output",
+  "series.tokensCacheRead": "tokens.cache_read",
   "panel.tools": "tools.calls",
   "panel.toolErrors": "tools.error_rate",
   "panel.shapes": "sessions.count",

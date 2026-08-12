@@ -48,6 +48,39 @@ export function granularityFor(range: RangeKey): Granularity {
   return range === "7d" || range === "30d" ? "day" : "week"
 }
 
+/**
+ * Every bucket label the API can return for a window, so charts can zero-fill
+ * the gaps (03-api.md omits empty group×bucket rows). Mirrors Postgres
+ * `date_trunc`: weeks start Monday, months on the 1st.
+ */
+export function bucketsIn(w: DateWindow, granularity: Granularity): string[] {
+  const buckets: string[] = []
+  let cursor = truncate(w.start, granularity)
+  const last = truncate(w.end, granularity)
+  // Bounded by the window: at most ~366 day-buckets for the All range.
+  while (cursor <= last) {
+    buckets.push(cursor)
+    cursor = stepFrom(cursor, granularity)
+  }
+  return buckets
+}
+
+function truncate(date: string, granularity: Granularity): string {
+  if (granularity === "day") return date
+  const [y, m, d] = date.split("-").map(Number)
+  if (granularity === "month") return toDateString(new Date(y, m - 1, 1))
+  const local = new Date(y, m - 1, d)
+  const weekday = (local.getDay() + 6) % 7 // Monday = 0
+  return toDateString(new Date(y, m - 1, d - weekday))
+}
+
+function stepFrom(date: string, granularity: Granularity): string {
+  if (granularity === "day") return addDays(date, 1)
+  if (granularity === "week") return addDays(date, 7)
+  const [y, m] = date.split("-").map(Number)
+  return toDateString(new Date(y, m, 1))
+}
+
 export function rangeLabel(range: RangeKey): string {
   return range === "all" ? "All" : range
 }

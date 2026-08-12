@@ -1,0 +1,119 @@
+// The Overview composition, shared by "/" and "/p/:projectId" — the project
+// page is the same dashboard with a DESCENDANT_OF filter on every panel.
+import { Link } from "react-router"
+import { useDateWindow, useEarliestDate, useFeatures, useMetrics } from "@/api/hooks"
+import { SLOT, useSlots, valueOf } from "@/api/slots"
+import type { QueryFilter, SessionsParams } from "@/api/types"
+import { PanelEmpty } from "@/components/states"
+import { AskPanel } from "@/components/panels/ask-panel"
+import { DigestPanel } from "@/components/panels/digest-panel"
+import { FocusTimeSvg } from "@/components/panels/focus-time-svg"
+import { KpiRow } from "@/components/panels/kpi-row"
+import { SessionsTable } from "@/components/panels/sessions-table"
+import { ShapesBar } from "@/components/panels/shapes-bar"
+import { TokensChart } from "@/components/panels/tokens-chart"
+import { TopTools } from "@/components/panels/top-tools"
+import { Button } from "@/components/ui/button"
+import { Card, CardHeader, CardTitle } from "@/components/ui/card"
+import { useRange, withRange } from "@/lib/url-state"
+
+const RECENT_LIMIT = 10
+
+function CopyCommand({ command }: { command: string }) {
+  return (
+    <div className="flex items-center gap-2">
+      <code className="bg-muted rounded-md px-2 py-1 text-sm">{command}</code>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => void navigator.clipboard?.writeText(command)}
+      >
+        Copy
+      </Button>
+    </div>
+  )
+}
+
+export function Dashboard({
+  filters,
+  sessionParams,
+}: {
+  filters?: QueryFilter[]
+  sessionParams?: SessionsParams
+}) {
+  const [range] = useRange()
+  const window = useDateWindow(range, new Date())
+  const slots = useSlots()
+  const features = useFeatures()
+  const countMetric = slots.id(SLOT.kpiSessions)
+
+  const count = useMetrics(
+    countMetric
+      ? {
+          metrics: [countMetric],
+          groupBy: null,
+          filters,
+          timeDimension: { granularity: null, start: window.start, end: window.end },
+        }
+      : null
+  )
+  const sessionsInRange = valueOf(count.data?.rows[0], countMetric)
+  const rangeIsEmpty = count.isSuccess && (sessionsInRange ?? 0) === 0
+  // Only worth asking "has anything ever been ingested?" once the range is empty.
+  const earliest = useEarliestDate(rangeIsEmpty)
+  const neverIngested = rangeIsEmpty && earliest.isSuccess && earliest.data === undefined
+
+  const llm = features.data?.llm === true
+
+  return (
+    <>
+      <KpiRow filters={filters} />
+
+      {neverIngested ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>No sessions ingested yet.</CardTitle>
+          </CardHeader>
+          <div className="px-6 pb-6">
+            <p className="text-muted-foreground mb-3 text-sm">
+              Import your Claude Code history to fill this dashboard.
+            </p>
+            <CopyCommand command="pnpm ingest" />
+          </div>
+        </Card>
+      ) : rangeIsEmpty ? (
+        <PanelEmpty
+          title="No sessions in this period."
+          description="Widen the time range, or pick another project."
+        />
+      ) : (
+        <>
+          <TokensChart filters={filters} />
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <TopTools filters={filters} />
+            <ShapesBar filters={filters} />
+          </div>
+          <FocusTimeSvg filters={filters} />
+          {llm ? <DigestPanel /> : null}
+          {llm ? <AskPanel /> : null}
+          <section className="flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-medium">Recent sessions</h2>
+              <Button asChild variant="ghost" size="sm">
+                <Link to={withRange("/sessions", range)}>View all →</Link>
+              </Button>
+            </div>
+            <SessionsTable
+              params={{
+                limit: RECENT_LIMIT,
+                start: window.start,
+                end: window.end,
+                ...sessionParams,
+              }}
+            />
+          </section>
+        </>
+      )}
+    </>
+  )
+}

@@ -240,6 +240,32 @@ describe("POST /query — metric semantics", () => {
     expect(res.body.rows).toEqual([{ group: "alpha", ts: "2026-05-04", "focus.time": 150 }]);
   });
 
+  it("buckets by hour for the focus heatmap, labelled YYYY-MM-DDTHH:00 local", async () => {
+    const res = await query({
+      metrics: ["tools.calls", "focus.time"],
+      groupBy: "project",
+      filters: [{ field: "project.id", op: "EQ", value: "p-alpha" }],
+      timeDimension: { granularity: "hour", start: "2026-05-04", end: "2026-05-04" },
+    });
+    // The label is local time, so derive it from the fixture instant rather
+    // than hardcoding an offset the CI box may not share.
+    const tz = process.env["TZ"] ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date("2026-05-04T10:00:00Z"));
+    const part = (type: string) => parts.find((p) => p.type === type)!.value;
+    const expected = `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:00`;
+
+    expect(res.body.rows).toEqual([
+      { group: "alpha", ts: expected, "tools.calls": 3, "focus.time": 120 },
+    ]);
+  });
+
   it("percentiles match a sort-based oracle over the same rows", async () => {
     const res = await query({
       metrics: ["session.duration.p50", "session.duration.p90", "turns.per_session.p50"],
