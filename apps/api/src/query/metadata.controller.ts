@@ -89,4 +89,18 @@ export class MetadataController {
     const provider = resolveProvider();
     return { llm: provider !== "none", llmProvider: provider };
   }
+
+  @Get("ingest")
+  @ApiOperation({
+    summary:
+      "Ingest heartbeat: when the scanner last confirmed the disk state, when data last changed",
+  })
+  async ingest(): Promise<{
+    lastScanAt: string | null;
+    lastDataAt: string | null;
+    watermarkVersion: number;
+  }> {
+    // Never cached: this endpoint's one job is saying how fresh things are.
+    return this.queries.ingestStatus();
+  }
 }

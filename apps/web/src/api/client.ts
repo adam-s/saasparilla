@@ -6,6 +6,7 @@ import type {
   CatalogResponse,
   DigestResponse,
   FeaturesResponse,
+  IngestStatusResponse,
   ProjectsResponse,
   QueryRequest,
   QueryResponse,
@@ -116,6 +117,14 @@ function asFeatures(body: unknown): FeaturesResponse {
   return body as FeaturesResponse
 }
 
+function asIngestStatus(body: unknown): IngestStatusResponse {
+  expect(
+    isObject(body) && (body.lastScanAt === null || typeof body.lastScanAt === "string"),
+    "an ingest heartbeat"
+  )
+  return body as IngestStatusResponse
+}
+
 function asDigest(body: unknown): DigestResponse {
   expect(isObject(body) && (body.digest === null || isObject(body.digest)), "a digest or null")
   return body as DigestResponse
@@ -131,6 +140,7 @@ function asAsk(body: unknown): AskResponse {
 export const api = {
   catalog: () => request("/metadata/metrics", asCatalog),
   features: () => request("/metadata/features", asFeatures),
+  ingestStatus: () => request("/metadata/ingest", asIngestStatus),
   projects: (mode: string, start: string, end: string) =>
     request(`/metadata/projects${qs({ mode, start, end })}`, asProjects),
   query: (body: QueryRequest) => post("/query", body, asQuery),

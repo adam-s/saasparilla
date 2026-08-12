@@ -8,6 +8,7 @@ import { PageTitle } from "@/components/shell/page-title"
 import { ThemeToggle } from "@/components/shell/theme-toggle"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
+import { isRangeKey } from "@/api/range"
 import { useRange, withRange } from "@/lib/url-state"
 
 export function AppLayout() {
@@ -15,11 +16,16 @@ export function AppLayout() {
   const [searchParams] = useSearchParams()
   const location = useLocation()
 
-  // 04-web-app.md: the range is in the URL on every route. A freshly opened "/"
-  // carries none, so redirect once to the same route with the default written
-  // in — declaratively, and `replace` so Back still leaves the app.
-  if (!searchParams.has("range"))
-    return <Navigate to={withRange(`${location.pathname}${location.search}`, range)} replace />
+  // 04-web-app.md: the range is in the URL on every route. A missing OR
+  // invalid value redirects once to the normalized URL (hash preserved) —
+  // declaratively, and `replace` so Back still leaves the app.
+  if (!isRangeKey(searchParams.get("range")))
+    return (
+      <Navigate
+        to={withRange(`${location.pathname}${location.search}`, range) + location.hash}
+        replace
+      />
+    )
 
   return (
     <SidebarProvider>

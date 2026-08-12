@@ -13,6 +13,10 @@ import { AppModule } from "../src/app.module.ts";
 import { configureApp } from "../src/bootstrap.ts";
 import { migrate } from "../migrations/migrate.ts";
 
+// The default points at the live database ONLY as the admin connection that
+// creates/drops the per-suite databases (pgUrl swaps the name below); no suite
+// ever queries or truncates the live rows. The M4 pass-2 reviewer declined to
+// run the suite out of exactly this fear — hence the note.
 export const BASE_PG =
   process.env["TEST_DATABASE_URL"] ?? "postgresql://saas:saas@localhost:5434/saasparilla";
 export const BASE_REDIS = process.env["TEST_REDIS_URL"] ?? "redis://localhost:6381";

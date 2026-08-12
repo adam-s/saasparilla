@@ -74,14 +74,20 @@ async function openPage(context) {
   return { page, errors };
 }
 
+const SKELETONS = '[data-slot="panel-skeleton"], [data-slot="skeleton"]';
+
 /** @returns false when skeletons never cleared — a stuck panel, not a slow one. */
 async function settle(page) {
-  // Panels resolve through TanStack Query, so "no skeletons left" is the signal.
+  // Order matters: "zero skeletons" is trivially true BEFORE React mounts
+  // (pass 2 proved settle() returned true in ~480ms against a hung API with 32
+  // skeletons still to come). So first wait for the app shell to exist, then
+  // give panels a beat to mount their skeletons, then require them gone.
+  await page.locator('[data-slot="page-content"]').waitFor({ timeout: 15_000 }).catch(() => {});
+  await page.locator(SKELETONS).first().waitFor({ timeout: 3_000 }).catch(() => {});
   const cleared = await page
     .waitForFunction(
-      () =>
-        document.querySelectorAll('[data-slot="panel-skeleton"], [data-slot="skeleton"]').length ===
-        0,
+      (selector) => document.querySelectorAll(selector).length === 0,
+      SKELETONS,
       { timeout: 20_000 }
     )
     .then(() => true)
@@ -134,10 +140,16 @@ async function run() {
     const missing = [];
     for (const slot of ROUTE_PANELS[label] ?? [])
       if ((await page.locator(`[data-slot="${slot}"]`).count()) === 0) missing.push(slot);
+    // On a healthy stack a panel error is as wrong as a missing panel.
+    const panelErrors = await page.locator('[data-slot="panel-error"]').count();
     record(
       `${label} rendered every panel it owes`,
-      missing.length === 0 && cleared,
-      [missing.length ? `missing: ${missing.join(", ")}` : "", cleared ? "" : "skeletons never cleared"]
+      missing.length === 0 && cleared && panelErrors === 0,
+      [
+        missing.length ? `missing: ${missing.join(", ")}` : "",
+        cleared ? "" : "skeletons never cleared",
+        panelErrors ? `${panelErrors} panel errors on a healthy stack` : "",
+      ]
         .filter(Boolean)
         .join(" · ")
     );
@@ -228,9 +240,9 @@ async function run() {
     await page.goto(`${WEB}/sessions?range=7d&q=zzzz-no-such-session-title`, {
       waitUntil: "domcontentloaded",
     });
-    await settle(page);
+    const settled = await settle(page);
     const empty = await page.locator('[data-slot="panel-empty"]').count();
-    record("empty state renders its own copy", empty > 0);
+    record("empty state renders its own copy", empty > 0 && settled, settled ? "" : "never settled");
     await page.close();
   }
 
@@ -423,8 +435,8 @@ async function run() {
       await page.goto(`${WEB}/p/${encodeURIComponent(target.id)}?range=30d&rollup=leaf-only`, {
         waitUntil: "domcontentloaded",
       });
-      await settle(page);
-      const cards = await page.locator('[data-slot="metric-card"]').allInnerTexts();
+      const settled = await settle(page);
+      const cards = settled ? await page.locator('[data-slot="metric-card"]').allInnerTexts() : [];
       const sessionsCard = cards.find((text) => text.includes("Sessions")) ?? "";
       const shown = (sessionsCard.match(/\n(\S+)\n?/g) ?? []).join(" ");
       record(
@@ -465,9 +477,12 @@ async function run() {
     const isDev = await page.evaluate(() =>
       [...document.scripts].some((s) => s.src.includes("/@vite/client"))
     );
+    // "Interactive" = every panel has its data: BOTH skeleton kinds gone (the
+    // KPI cards render shadcn's [data-slot="skeleton"], not panel-skeleton).
     await page.locator('[data-slot="metric-card"]').first().waitFor({ timeout: 30_000 });
     await page.waitForFunction(
-      () => document.querySelectorAll('[data-slot="panel-skeleton"]').length === 0,
+      (selector) => document.querySelectorAll(selector).length === 0,
+      SKELETONS,
       { timeout: 30_000 }
     );
     const metrics = await cdp.send("Performance.getMetrics");
@@ -494,8 +509,10 @@ async function run() {
     } else {
       const { page } = await openPage(context);
       await page.goto(`${WEB}/s/${longest.id}`, { waitUntil: "domcontentloaded" });
-      await settle(page);
-      const rendered = await page.locator('[data-slot="timeline"] [data-index]').count();
+      const settled = await settle(page);
+      const rendered = settled
+        ? await page.locator('[data-slot="timeline"] [data-index]').count()
+        : 0;
       record(
         `long sessions are windowed (${rendered} rows rendered of ${longest.turnCount} turns)`,
         rendered > 0 && rendered < longest.turnCount

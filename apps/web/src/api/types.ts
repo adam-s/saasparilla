@@ -124,6 +124,14 @@ export interface FeaturesResponse {
   llmProvider: string
 }
 
+export interface IngestStatusResponse {
+  /** When the scanner last confirmed the disk state — the freshness signal. */
+  lastScanAt: string | null
+  /** When ingested data last actually changed. */
+  lastDataAt: string | null
+  watermarkVersion: number
+}
+
 export interface Digest {
   weekStart: string
   bodyMd: string

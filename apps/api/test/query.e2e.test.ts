@@ -755,6 +755,38 @@ describe("GET /sessions/:id", () => {
   });
 });
 
+describe("GET /metadata/ingest", () => {
+  it("reports the scan heartbeat and data timestamps, never cached", async () => {
+    await pool.query(
+      `update ingest_watermark
+          set last_scan_at = '2026-08-12T10:00:00Z', last_mtime = '2026-08-12T09:30:00Z'`,
+    );
+    try {
+      const res = await http().get("/metadata/ingest");
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        lastScanAt: "2026-08-12T10:00:00.000Z",
+        lastDataAt: "2026-08-12T09:30:00.000Z",
+        watermarkVersion: expect.any(Number),
+      });
+
+      // A moved heartbeat is visible immediately — this endpoint answering
+      // stale would defeat its one purpose.
+      await pool.query(`update ingest_watermark set last_scan_at = '2026-08-12T10:05:00Z'`);
+      const next = await http().get("/metadata/ingest");
+      expect(next.body.lastScanAt).toBe("2026-08-12T10:05:00.000Z");
+    } finally {
+      await pool.query(`update ingest_watermark set last_scan_at = null`);
+    }
+  });
+
+  it("answers nulls before the first scan, not an error", async () => {
+    const res = await http().get("/metadata/ingest");
+    expect(res.status).toBe(200);
+    expect(res.body.lastScanAt).toBeNull();
+  });
+});
+
 describe("the endpoints that have no provider yet", () => {
   it("reports the LLM feature off and serves an empty digest, not a 404", async () => {
     const features = await http().get("/metadata/features");
@@ -917,6 +949,7 @@ describe("OpenAPI", () => {
     "/metadata/metrics",
     "/metadata/projects",
     "/metadata/features",
+    "/metadata/ingest",
     "/sessions",
     "/sessions/{id}",
     "/events",

@@ -58,10 +58,12 @@ export function ShapesBar({ filters }: { filters?: QueryFilter[] }) {
           <PanelEmpty title="No sessions in this period." />
         ) : (
           <div className="flex flex-col gap-4">
+            {/* role="group", not "img": img children are presentational, which
+                would strip the clickable segments from the accessibility tree. */}
             <div
               className="flex h-6 w-full overflow-hidden rounded-md"
-              role="img"
-              aria-label={shapes.map((s) => `${s.shape}: ${s.count}`).join(", ")}
+              role="group"
+              aria-label={`Sessions by shape: ${shapes.map((s) => `${s.shape} ${s.count}`).join(", ")}`}
             >
               {shapes.map((entry) => (
                 <button

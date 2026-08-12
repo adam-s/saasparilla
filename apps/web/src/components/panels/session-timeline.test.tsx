@@ -33,14 +33,16 @@ describe("SessionTimeline", () => {
 
   it("rings an errored call and marks it with more than color", () => {
     renderWithProviders(<SessionTimeline turns={[turn(0, [FAILED])]} />)
-    const chip = screen.getByRole("button", { name: /Edit.*errored/ })
+    const chip = screen.getByRole("img", { name: /Edit.*errored/ })
     expect(chip.className).toMatch(/ring-destructive/)
     expect(chip).toHaveTextContent("⚠")
   })
 
-  it("makes every chip keyboard-reachable and self-describing", () => {
+  it("describes each chip fully without making it a dead control", () => {
     renderWithProviders(<SessionTimeline turns={[turn(0, [OK])]} />)
-    expect(screen.getByRole("button", { name: "Bash, 1.2s, execute" })).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Bash, 1.2s, execute" })).toBeInTheDocument()
+    // A chip has no action, so it must not be announced as a button.
+    expect(screen.queryByRole("button")).not.toBeInTheDocument()
   })
 
   it("says so when a turn used no tools", () => {

@@ -95,6 +95,10 @@ export class ScannerService {
         [result.newestMtimeMs ?? Date.now()],
       );
     }
+    // Heartbeat on EVERY completed sweep, upserts or not: "ingest last
+    // confirmed the disk state at T" is what the freshness line reports, and
+    // an idle afternoon must not read as a dead ingest.
+    await this.pool.query(`update ingest_watermark set last_scan_at = now() where id = 1`);
     return result;
   }
 

@@ -67,6 +67,25 @@ export class QueryService {
     return version;
   }
 
+  /** The freshness heartbeat, read straight from Postgres — never cached. */
+  async ingestStatus(): Promise<{
+    lastScanAt: string | null;
+    lastDataAt: string | null;
+    watermarkVersion: number;
+  }> {
+    const res = await this.pool.query<{
+      last_scan_at: Date | null;
+      last_mtime: Date | null;
+      version: string;
+    }>("select last_scan_at, last_mtime, version from ingest_watermark where id = 1");
+    const row = res.rows[0];
+    return {
+      lastScanAt: row?.last_scan_at?.toISOString() ?? null,
+      lastDataAt: row?.last_mtime?.toISOString() ?? null,
+      watermarkVersion: toNumber(row?.version) ?? 0,
+    };
+  }
+
   async execute(req: QueryRequest, watermarkVersion: number): Promise<QueryResponse> {
     const metrics = req.metrics.map((id) => metricById(id)!);
     const annotations = this.annotate(metrics, watermarkVersion);
@@ -242,7 +261,6 @@ export class QueryService {
       day: string;
       start_ms: string;
       duration_ms: number | null;
-      bucket_start_ms: string | null;
       bucket_end_ms: string | null;
     }>(sql.text, sql.params);
 

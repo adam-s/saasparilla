@@ -48,11 +48,12 @@ describe("DigestPanel", () => {
     expect(container.querySelector("script")).toBeNull()
   })
 
-  it("explains how to get one when no digest exists yet", async () => {
+  it("uses the spec's empty-state copy verbatim (loosening this hid a drift once)", async () => {
     stubApi({ "/digest/latest": { body: { digest: null } } })
     renderWithProviders(<DigestPanel />)
-    expect(await screen.findByText(/No digest yet/)).toBeInTheDocument()
-    expect(screen.getByText(/pnpm digest/)).toBeInTheDocument()
+    expect(
+      await screen.findByText("No digest yet — it generates Monday mornings, or run `pnpm digest`.")
+    ).toBeInTheDocument()
   })
 })
 

@@ -26,20 +26,20 @@ function ToolChip({ call }: { call: ToolCall }) {
     call.isError ? ", errored" : ""
   }`
   return (
-    // A Tooltip needs a focusable trigger, and a 400-chip turn would mount 400
-    // of them; a <button> with the category as its title keeps the chip
-    // keyboard-reachable and screen-reader-complete at that price.
-    <button
-      type="button"
+    // Not a <button>: a chip does nothing when activated, and a 400-turn
+    // session would announce hundreds of dead controls (M4 pass-2 finding).
+    // role="img" + the full label makes it a described picture instead.
+    <span
+      role="img"
       aria-label={label}
-      className={`focus-visible:ring-ring inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs focus-visible:ring-2 focus-visible:outline-none ${swatch.fill} ${
+      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs ${swatch.fill} ${
         call.isError ? "ring-destructive ring-1" : ""
       }`}
       title={label}
     >
       {call.isError ? <span aria-hidden="true">⚠</span> : null}
       {duration ? `${call.name} · ${duration}` : call.name}
-    </button>
+    </span>
   )
 }
 

@@ -1,9 +1,10 @@
-// Sidebar footer: how fresh the data is. The age is measured from the newest
-// session's own timestamp, NOT from when this tab loaded — a page opened
-// against an ingest that stopped hours ago must not read "Synced 0s ago".
+// Sidebar footer: how fresh the data is. The signal is the scanner's own
+// heartbeat (GET /metadata/ingest → lastScanAt), which distinguishes the three
+// states that look identical from the browser: ingest alive but nothing new
+// (healthy), ingest dead (stale), API gone (unreachable).
 import { useEffect, useState } from "react"
 import { CircleAlertIcon, CircleCheckIcon } from "lucide-react"
-import { useLatestActivity } from "@/api/hooks"
+import { useIngestStatus } from "@/api/hooks"
 
 const POLL_MS = 15_000
 const TICK_MS = 5_000
@@ -18,15 +19,27 @@ function age(ms: number): string {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
 }
 
-export function IngestStatus() {
-  const latest = useLatestActivity(POLL_MS)
+function Line({ tone, text }: { tone: "ok" | "bad" | "muted"; text: string }) {
+  return (
+    <p
+      className={`flex items-center gap-2 px-2 text-xs ${
+        tone === "bad" ? "text-destructive" : "text-muted-foreground"
+      }`}
+      data-slot="ingest-status"
+    >
+      {tone === "ok" ? <CircleCheckIcon className="size-3.5" /> : <CircleAlertIcon className="size-3.5" />}
+      <span>{text}</span>
+    </p>
+  )
+}
 
-  // A clock in state, so render stays pure; the tick only re-reads the wall
-  // clock, the freshness itself comes from the server's timestamp.
+export function IngestStatus() {
+  const status = useIngestStatus(POLL_MS)
+
+  // A clock in state so render stays pure; the tick only re-reads the wall
+  // clock — freshness itself comes from the server's timestamp.
   const [now, setNow] = useState(0)
   useEffect(() => {
-    // The first read is scheduled like every later one, so the effect body
-    // itself never calls setState (react-hooks/set-state-in-effect).
     const tick = () => setNow(Date.now())
     const first = setTimeout(tick, 0)
     const id = setInterval(tick, TICK_MS)
@@ -36,32 +49,11 @@ export function IngestStatus() {
     }
   }, [])
 
-  if (latest.isError)
-    return (
-      <p className="text-muted-foreground flex items-center gap-2 px-2 text-xs">
-        <CircleAlertIcon className="size-3.5" />
-        <span>API unreachable</span>
-      </p>
-    )
+  if (status.isError) return <Line tone="muted" text="API unreachable" />
+  if (status.isPending || now === 0) return <Line tone="muted" text="Checking ingest…" />
+  if (!status.data.lastScanAt) return <Line tone="bad" text="Ingest has never run" />
 
-  if (latest.isPending || !latest.data || now === 0)
-    return (
-      <p className="text-muted-foreground flex items-center gap-2 px-2 text-xs">
-        <CircleCheckIcon className="size-3.5" />
-        <span>Checking ingest…</span>
-      </p>
-    )
-
-  const elapsed = now - Date.parse(latest.data)
-  const stale = elapsed > STALE_MS
-
-  return (
-    <p
-      className={`flex items-center gap-2 px-2 text-xs ${stale ? "text-destructive" : "text-muted-foreground"}`}
-      data-slot="ingest-status"
-    >
-      {stale ? <CircleAlertIcon className="size-3.5" /> : <CircleCheckIcon className="size-3.5" />}
-      <span>{stale ? "Ingest stale (>5 min)" : `Synced ${age(elapsed)} ago`}</span>
-    </p>
-  )
+  const elapsed = now - Date.parse(status.data.lastScanAt)
+  if (elapsed > STALE_MS) return <Line tone="bad" text="Ingest stale (>5 min)" />
+  return <Line tone="ok" text={`Synced ${age(elapsed)} ago`} />
 }

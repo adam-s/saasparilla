@@ -126,19 +126,17 @@ function baseColumns(source: MetricSource, plan: Plan, p: Params, bounds: boolea
 }
 
 /**
- * The bucket's own window as epoch ms, so focus.time can clip an interval that
- * runs past the end of its bucket. Built in SQL because only Postgres knows how
+ * When this row's bucket ends, as epoch ms, so focus.time can clip an interval
+ * that runs past the edge. Only the END is needed — an interval never starts
+ * before its own bucket. Built in SQL because only Postgres knows how
  * `date_trunc` landed in this timezone; the round trip through `at time zone`
  * converts the local bucket edge back to an instant, DST included.
  */
 function bucketBounds(plan: Plan, p: Params): string {
   const granularity = plan.req.timeDimension.granularity;
-  if (granularity === null) return `null::float8 as bucket_start_ms, null::float8 as bucket_end_ms`;
+  if (granularity === null) return `null::float8 as bucket_end_ms`;
   const local = (tz: string) => `date_trunc('${granularity}', tc.started_at at time zone ${tz})`;
-  return (
-    `extract(epoch from (${local(p.add(plan.tz))} at time zone ${p.add(plan.tz)})) * 1000 as bucket_start_ms, ` +
-    `extract(epoch from ((${local(p.add(plan.tz))} + interval '1 ${granularity}') at time zone ${p.add(plan.tz)})) * 1000 as bucket_end_ms`
-  );
+  return `extract(epoch from ((${local(p.add(plan.tz))} + interval '1 ${granularity}') at time zone ${p.add(plan.tz)})) * 1000 as bucket_end_ms`;
 }
 
 /** `bounds` adds the bucket window, which only focus.time reads — every other
@@ -230,8 +228,7 @@ export function focusQuery(plan: Plan): Sql {
   const bounds = keysetWhere(plan, p);
   return {
     text: `with base as (${cte})
-           select grp_label, grp_key, bucket, day, start_ms, duration_ms,
-                  bucket_start_ms, bucket_end_ms from base
+           select grp_label, grp_key, bucket, day, start_ms, duration_ms, bucket_end_ms from base
            ${bounds.length > 0 ? `where ${bounds.join(" and ")}` : ""}`,
     params: p.values,
   };
