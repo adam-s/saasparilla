@@ -10,6 +10,18 @@ interface TrieNode {
   own: number;
 }
 
+/**
+ * Is `path` the node `ancestor` or below it? Segment-aware on purpose: a raw
+ * `startsWith` would make `Users.adamsohn.Projects.saasparilla2` a descendant
+ * of `…Projects.saasparilla`. The API's DESCENDANT_OF filter is this
+ * predicate. O(length of ancestor).
+ */
+export function isDescendantPath(path: string, ancestor: string): boolean {
+  if (ancestor === "") return true; // the implicit root contains everything
+  if (!path.startsWith(ancestor)) return false;
+  return path.length === ancestor.length || path[ancestor.length] === ".";
+}
+
 export type RollupMode = "hierarchical" | "leaf-only";
 
 function insert(root: TrieNode, path: string, value: number): void {

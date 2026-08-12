@@ -4,7 +4,7 @@
 // sums LEAF descendants only, so an interior node's own value is excluded
 // by design and sessions run directly in a parent directory vanish.
 import { describe, expect, it } from "vitest";
-import { rollup } from "../alg/path-tree.ts";
+import { isDescendantPath, rollup } from "../alg/path-tree.ts";
 
 describe("rollup", () => {
   const values = new Map([
@@ -45,5 +45,29 @@ describe("rollup", () => {
 
   it("rejects empty paths", () => {
     expect(() => rollup(new Map([["", 1]]), "hierarchical")).toThrow(RangeError);
+  });
+});
+
+describe("isDescendantPath", () => {
+  const root = "Users.demo.Projects.saas";
+
+  it("matches the node itself and anything below it", () => {
+    expect(isDescendantPath(root, root)).toBe(true);
+    expect(isDescendantPath(`${root}.api`, root)).toBe(true);
+    expect(isDescendantPath(`${root}.api.deep`, root)).toBe(true);
+  });
+
+  it("stops at the segment boundary — the bug a startsWith would ship", () => {
+    expect(isDescendantPath(`${root}2`, root)).toBe(false);
+    expect(isDescendantPath("Users.demo.Projects.saasparilla", root)).toBe(false);
+  });
+
+  it("does not match ancestors or siblings", () => {
+    expect(isDescendantPath("Users.demo", root)).toBe(false);
+    expect(isDescendantPath("Users.demo.Projects.other", root)).toBe(false);
+  });
+
+  it("treats the empty ancestor as the implicit root", () => {
+    expect(isDescendantPath("anything.at.all", "")).toBe(true);
   });
 });

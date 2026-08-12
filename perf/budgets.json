@@ -1,0 +1,15 @@
+{
+  "$comment": "Performance budgets (06-verification.md §Budgets). Ratchet down, never loosen silently: changing a value requires a DECISIONS.md entry stating the measured basis. Consumers: stress.mjs + ui-spec.mjs (exit 1 on breach), the obs-admin Budgets board (display), CI (nightly gate), GET /perf/budgets.",
+  "api.query.warm.p95_ms": 50,
+  "api.query.cold.p95_ms": 500,
+  "api.events.p99_ms": 100,
+  "api.error_rate_5xx": 0,
+  "node.eventloop_lag.p99_ms": 100,
+  "pg.pool.waiting.max": 0,
+  "ingest.lag.max_s": 120,
+  "pipeline.event_to_pg.p95_s": 5,
+  "queues.failed.max": 0,
+  "kafka.consumer_lag.max": 1000,
+  "web.dom_nodes.scale_50_to_5k": 1.25,
+  "web.script_ms.overview_1k_sessions": 150
+}

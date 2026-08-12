@@ -1,0 +1,398 @@
+// e2e for the query plane (06-verification.md §API): the REAL Nest app over
+// supertest against a dockerized Postgres, on a hand-built fixture whose every
+// expected number is derivable by hand from the rows inserted below.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import request from "supertest";
+import { Test } from "@nestjs/testing";
+import type { INestApplication } from "@nestjs/common";
+import { json } from "express";
+import { Pool } from "pg";
+import { join } from "node:path";
+import { AppModule } from "../src/app.module.ts";
+import { ApiErrorFilter } from "../src/common/errors.ts";
+import { MAX_BODY_BYTES } from "../src/common/limits.ts";
+import { migrate } from "../migrations/migrate.ts";
+
+const ADMIN_URL =
+  process.env["DATABASE_URL"] ?? "postgresql://saas:saas@localhost:5434/saasparilla";
+const TEST_DB = "saasparilla_query_test";
+const TEST_URL = ADMIN_URL.replace(/\/[^/]+$/, `/${TEST_DB}`);
+
+let app: INestApplication;
+let pool: Pool;
+
+const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+interface SessionFixture {
+  n: number;
+  project: string;
+  startedAt: string;
+  endedAt: string;
+  turns: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cost: number | null;
+  model: string | null;
+  shape: string;
+}
+
+// Weeks are Monday-anchored: 2026-05-04 is a Monday, so s1/s2/s4 land in the
+// 2026-05-04 bucket and s3 (May 12) in 2026-05-11.
+const SESSIONS: SessionFixture[] = [
+  { n: 1, project: "p-alpha", startedAt: "2026-05-04T10:00:00Z", endedAt: "2026-05-04T10:10:00Z", turns: 2, input: 1000, output: 500, cacheRead: 3000, cost: 1.5, model: "claude-opus-5", shape: "delegation" },
+  { n: 2, project: "p-alpha", startedAt: "2026-05-05T10:00:00Z", endedAt: "2026-05-05T10:20:00Z", turns: 4, input: 2000, output: 1000, cacheRead: 0, cost: 2.5, model: "claude-sonnet-5", shape: "thrash" },
+  { n: 3, project: "p-alpha", startedAt: "2026-05-12T10:00:00Z", endedAt: "2026-05-12T10:05:00Z", turns: 6, input: 500, output: 100, cacheRead: 500, cost: null, model: null, shape: "other" },
+  { n: 4, project: "p-beta", startedAt: "2026-05-06T09:00:00Z", endedAt: "2026-05-06T09:30:00Z", turns: 3, input: 100, output: 50, cacheRead: 100, cost: 0.5, model: "claude-opus-5", shape: "one-shot" },
+  { n: 5, project: "p-gamma", startedAt: "2026-06-01T00:30:00Z", endedAt: "2026-06-01T01:00:00Z", turns: 1, input: 7, output: 7, cacheRead: 7, cost: 0.07, model: "claude-opus-5", shape: "one-shot" },
+  // July pair: same range, sibling projects whose paths share a prefix —
+  // the DESCENDANT_OF segment-boundary case, with no test-local inserts to
+  // leak into the May-scoped expectations above if an assertion fails.
+  { n: 6, project: "p-alpha", startedAt: "2026-07-01T08:00:00Z", endedAt: "2026-07-01T08:10:00Z", turns: 1, input: 10, output: 10, cacheRead: 0, cost: 0.1, model: "claude-opus-5", shape: "one-shot" },
+  { n: 7, project: "p-alpha2", startedAt: "2026-07-01T09:00:00Z", endedAt: "2026-07-01T09:05:00Z", turns: 1, input: 9, output: 9, cacheRead: 0, cost: 0.09, model: "claude-opus-5", shape: "one-shot" },
+];
+
+async function seed(): Promise<void> {
+  await pool.query(
+    `insert into projects (id, path, name) values
+       ('p-alpha',  'Users.demo.Projects.alpha',  'alpha'),
+       ('p-alpha2', 'Users.demo.Projects.alpha2', 'alpha2'),
+       ('p-beta',   'Users.demo.Projects.beta',   'beta'),
+       ('p-gamma',  'Users.demo.Other.gamma',     'gamma')`,
+  );
+  for (const s of SESSIONS) {
+    await pool.query(
+      `insert into sessions (id, project_id, title, model, git_branch, started_at, ended_at,
+                             turn_count, input_tokens, output_tokens, cache_read_tokens,
+                             cache_creation_tokens, est_cost_usd, shape, shape_evidence)
+       values ($1,$2,$3,$4,'main',$5,$6,$7,$8,$9,$10,0,$11,$12,$13::jsonb)`,
+      [
+        uuid(s.n), s.project, `session ${s.n}`, s.model, s.startedAt, s.endedAt, s.turns,
+        s.input, s.output, s.cacheRead, s.cost, s.shape,
+        JSON.stringify([`${s.shape}: fixture`]),
+      ],
+    );
+  }
+  // Focus time on 2026-05-04: [10:00, 10:01] and [10:00:30, 10:01:30] merge to
+  // 90s; the null-duration call floors to 30s ⇒ 120s. 2026-05-05 adds 30s
+  // (a 10s call also floors to 30s) ⇒ 150s for the week.
+  await pool.query(
+    `insert into tool_calls (id, session_id, turn_idx, name, started_at, duration_ms, is_error) values
+       ('tc1', $1, 0, 'Bash', '2026-05-04T10:00:00Z', 60000, false),
+       ('tc2', $1, 0, 'Read', '2026-05-04T10:00:30Z', 60000, false),
+       ('tc3', $1, 1, 'Edit', '2026-05-04T10:05:00Z', null,  true),
+       ('tc4', $2, 0, 'Bash', '2026-05-05T10:00:00Z', 10000, false),
+       ('tc5', $3, 0, 'Read', '2026-05-06T09:00:00Z', 45000, false)`,
+    [uuid(1), uuid(2), uuid(4)],
+  );
+  await pool.query("update ingest_watermark set version = 41 where id = 1");
+}
+
+beforeAll(async () => {
+  process.env["TZ"] = "UTC"; // bucket boundaries must not depend on the host
+  const admin = new Pool({ connectionString: ADMIN_URL });
+  await admin.query(`drop database if exists ${TEST_DB}`);
+  await admin.query(`create database ${TEST_DB}`);
+  await admin.end();
+  await migrate(TEST_URL, join(import.meta.dirname, "..", "migrations"));
+
+  process.env["DATABASE_URL"] = TEST_URL;
+  process.env["INGEST_ENABLED"] = "false";
+
+  pool = new Pool({ connectionString: TEST_URL });
+  await seed();
+
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  app = moduleRef.createNestApplication({ bodyParser: false });
+  app.use(json({ limit: MAX_BODY_BYTES }));
+  app.useGlobalFilters(new ApiErrorFilter());
+  await app.init();
+}, 120_000);
+
+afterAll(async () => {
+  await app?.close();
+  await pool?.end();
+});
+
+const http = (): request.Agent => request(app.getHttpServer());
+const MAY = { start: "2026-05-01", end: "2026-05-31" };
+
+interface QueryBody {
+  metrics: string[];
+  groupBy?: string | null;
+  filters?: unknown[];
+  timeDimension: { granularity: string | null; start: string; end: string };
+  limit?: number;
+  cursor?: string | null;
+  fresh?: boolean;
+}
+
+const query = (body: QueryBody): request.Test => http().post("/query").send(body);
+
+describe("POST /query — the 03-api.md example", () => {
+  it("groups by project over week buckets under a DESCENDANT_OF filter", async () => {
+    const res = await query({
+      metrics: ["tokens.total", "sessions.count"],
+      groupBy: "project",
+      filters: [{ field: "project.path", op: "DESCENDANT_OF", value: "Users.demo.Projects" }],
+      timeDimension: { granularity: "week", ...MAY },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.rows).toEqual([
+      { group: "alpha", ts: "2026-05-04", "tokens.total": 4500, "sessions.count": 2 },
+      { group: "alpha", ts: "2026-05-11", "tokens.total": 600, "sessions.count": 1 },
+      { group: "beta", ts: "2026-05-04", "tokens.total": 150, "sessions.count": 1 },
+    ]);
+    expect(res.body.nextCursor).toBeNull();
+    expect(res.body.annotations["tokens.total"]).toEqual({ unit: "tokens", name: "Total tokens" });
+    expect(res.body.annotations["sessions.count"]).toEqual({ unit: "count", name: "Sessions" });
+    expect(res.body.annotations.timezone).toBe("UTC");
+    expect(res.body.annotations.watermarkVersion).toBe(41);
+  });
+
+  it("DESCENDANT_OF stops at the segment boundary (alpha2 is not under alpha)", async () => {
+    const july = { granularity: null, start: "2026-07-01", end: "2026-07-31" };
+    const both = await query({
+      metrics: ["sessions.count"],
+      groupBy: "project",
+      filters: [{ field: "project.path", op: "DESCENDANT_OF", value: "Users.demo.Projects" }],
+      timeDimension: july,
+    });
+    expect(both.body.rows).toEqual([
+      { group: "alpha", "sessions.count": 1 },
+      { group: "alpha2", "sessions.count": 1 },
+    ]);
+
+    const res = await query({
+      metrics: ["sessions.count"],
+      groupBy: "project",
+      filters: [{ field: "project.path", op: "DESCENDANT_OF", value: "Users.demo.Projects.alpha" }],
+      timeDimension: july,
+    });
+    expect(res.body.rows).toEqual([{ group: "alpha", "sessions.count": 1 }]);
+  });
+
+  it("omits group and ts when neither dimension is requested", async () => {
+    const res = await query({
+      metrics: ["sessions.count", "tokens.output"],
+      timeDimension: { granularity: null, ...MAY },
+    });
+    expect(res.body.rows).toEqual([{ "sessions.count": 4, "tokens.output": 1650 }]);
+  });
+
+  it("labels a null group value '(unknown)'", async () => {
+    const res = await query({
+      metrics: ["sessions.count"],
+      groupBy: "model",
+      timeDimension: { granularity: null, start: "2026-05-12", end: "2026-05-12" },
+    });
+    expect(res.body.rows).toEqual([{ group: "(unknown)", "sessions.count": 1 }]);
+  });
+});
+
+describe("POST /query — metric semantics", () => {
+  it("cost is null (never 0) when every session in the bucket has an unknown model", async () => {
+    const res = await query({
+      metrics: ["cost.estimated"],
+      groupBy: "project",
+      filters: [{ field: "project.id", op: "EQ", value: "p-alpha" }],
+      timeDimension: { granularity: "week", ...MAY },
+    });
+    expect(res.body.rows).toEqual([
+      { group: "alpha", ts: "2026-05-04", "cost.estimated": 4 },
+      { group: "alpha", ts: "2026-05-11", "cost.estimated": null },
+    ]);
+  });
+
+  it("cache.hit_ratio divides cache reads by cache reads + fresh input", async () => {
+    const res = await query({
+      metrics: ["cache.hit_ratio"],
+      filters: [{ field: "project.id", op: "EQ", value: "p-alpha" }],
+      timeDimension: { granularity: null, start: "2026-05-04", end: "2026-05-04" },
+    });
+    expect(res.body.rows[0]["cache.hit_ratio"]).toBeCloseTo(3000 / 4000, 10);
+  });
+
+  it("tools.error_rate is a real 0 when calls succeeded, and calls are per bucket", async () => {
+    const res = await query({
+      metrics: ["tools.calls", "tools.error_rate"],
+      groupBy: "project",
+      timeDimension: { granularity: "day", ...MAY },
+    });
+    expect(res.body.rows).toEqual([
+      { group: "alpha", ts: "2026-05-04", "tools.calls": 3, "tools.error_rate": 1 / 3 },
+      { group: "alpha", ts: "2026-05-05", "tools.calls": 1, "tools.error_rate": 0 },
+      { group: "beta", ts: "2026-05-06", "tools.calls": 1, "tools.error_rate": 0 },
+    ]);
+  });
+
+  it("focus.time merges overlapping calls and floors each at 30s", async () => {
+    const res = await query({
+      metrics: ["focus.time"],
+      groupBy: "project",
+      filters: [{ field: "project.id", op: "EQ", value: "p-alpha" }],
+      timeDimension: { granularity: "week", ...MAY },
+    });
+    // 2026-05-04: [10:00,10:01] ∪ [10:00:30,10:01:30] = 90s, + 30s floor = 120s
+    // 2026-05-05: a 10s call floors to 30s ⇒ week total 150s
+    expect(res.body.rows).toEqual([{ group: "alpha", ts: "2026-05-04", "focus.time": 150 }]);
+  });
+
+  it("percentiles match a sort-based oracle over the same rows", async () => {
+    const res = await query({
+      metrics: ["session.duration.p50", "session.duration.p90", "turns.per_session.p50"],
+      timeDimension: { granularity: null, ...MAY },
+    });
+    const durations = SESSIONS.filter((s) => s.startedAt < "2026-06")
+      .map((s) => (Date.parse(s.endedAt) - Date.parse(s.startedAt)) / 1000)
+      .sort((a, b) => a - b);
+    const oracle = (xs: number[], p: number): number => {
+      const rank = (p / 100) * (xs.length - 1);
+      const lo = Math.floor(rank);
+      const hi = Math.ceil(rank);
+      return xs[lo]! + (rank - lo) * (xs[hi]! - xs[lo]!);
+    };
+    expect(res.body.rows[0]["session.duration.p50"]).toBeCloseTo(oracle(durations, 50), 6);
+    expect(res.body.rows[0]["session.duration.p90"]).toBeCloseTo(oracle(durations, 90), 6);
+    expect(res.body.rows[0]["turns.per_session.p50"]).toBeCloseTo(
+      oracle([2, 3, 4, 6], 50),
+      6,
+    );
+  });
+
+  it("mixes session and tool metrics, leaving buckets with no data null", async () => {
+    const res = await query({
+      metrics: ["sessions.count", "tools.calls"],
+      groupBy: "project",
+      timeDimension: { granularity: "day", start: "2026-05-11", end: "2026-05-13" },
+    });
+    // s3 exists on 05-12 with no tool calls at all
+    expect(res.body.rows).toEqual([
+      { group: "alpha", ts: "2026-05-12", "sessions.count": 1, "tools.calls": null },
+    ]);
+  });
+
+  it("groups tool metrics by tool name", async () => {
+    const res = await query({
+      metrics: ["tools.calls"],
+      groupBy: "tool",
+      filters: [{ field: "tool.name", op: "IN", value: ["Bash", "Read"] }],
+      timeDimension: { granularity: null, ...MAY },
+    });
+    expect(res.body.rows).toEqual([
+      { group: "Bash", "tools.calls": 2 },
+      { group: "Read", "tools.calls": 2 },
+    ]);
+  });
+
+  it("honours the inclusive end date in the server timezone", async () => {
+    const inside = await query({
+      metrics: ["sessions.count"],
+      timeDimension: { granularity: null, start: "2026-06-01", end: "2026-06-01" },
+    });
+    expect(inside.body.rows).toEqual([{ "sessions.count": 1 }]);
+    const before = await query({
+      metrics: ["sessions.count"],
+      timeDimension: { granularity: null, start: "2026-05-31", end: "2026-05-31" },
+    });
+    expect(before.body.rows).toEqual([]);
+  });
+});
+
+describe("POST /query — cursor pagination", () => {
+  it("walks more than two pages and stays stable while rows are inserted", async () => {
+    const page = async (cursor: string | null): Promise<{ body: QueryBody; res: request.Response }> => {
+      const body: QueryBody = {
+        metrics: ["sessions.count"],
+        groupBy: "project",
+        timeDimension: { granularity: "day", start: "2026-05-01", end: "2026-06-30" },
+        limit: 1,
+        cursor,
+      };
+      return { body, res: await query(body) };
+    };
+
+    const seen: Array<{ group: string; ts: string }> = [];
+    let cursor: string | null = null;
+    try {
+      for (let i = 0; i < 10; i++) {
+        const { res } = await page(cursor);
+        expect(res.status).toBe(200);
+        for (const row of res.body.rows) seen.push({ group: row.group, ts: row.ts });
+        cursor = res.body.nextCursor;
+        if (cursor === null) break;
+        // an insert BEHIND the cursor must not shift the remaining pages
+        if (i === 0)
+          await pool.query(
+            `insert into sessions (id, project_id, started_at, ended_at, turn_count, input_tokens, output_tokens, cache_read_tokens)
+             values ($1,'p-alpha','2026-05-04T23:00:00Z','2026-05-04T23:01:00Z',1,1,1,0)`,
+            [uuid(91)],
+          );
+      }
+    } finally {
+      // cleanup runs even when an expectation above throws, so a failure here
+      // cannot poison every other test's numbers
+      await pool.query("delete from sessions where id = $1", [uuid(91)]);
+    }
+    expect(seen).toEqual([
+      { group: "alpha", ts: "2026-05-04" },
+      { group: "alpha", ts: "2026-05-05" },
+      { group: "alpha", ts: "2026-05-12" },
+      { group: "beta", ts: "2026-05-06" },
+      { group: "gamma", ts: "2026-06-01" },
+    ]);
+    expect(cursor).toBeNull();
+  });
+
+  it("400 INVALID_CURSOR on a tampered cursor", async () => {
+    const res = await query({
+      metrics: ["sessions.count"],
+      timeDimension: { granularity: null, ...MAY },
+      cursor: "not-a-cursor!!",
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("INVALID_CURSOR");
+  });
+});
+
+describe("POST /query — every 400 path", () => {
+  const base = { metrics: ["sessions.count"], timeDimension: { granularity: null, ...MAY } };
+
+  const cases: Array<[string, string, object]> = [
+    ["UNKNOWN_FIELD", "an unknown top-level field", { ...base, extra: 1 }],
+    ["UNKNOWN_FIELD", "an unknown timeDimension field", { ...base, timeDimension: { granularity: null, ...MAY, tz: "UTC" } }],
+    ["INVALID_METRIC", "an unknown metric id", { ...base, metrics: ["tokens.totl"] }],
+    ["INVALID_METRIC", "a groupBy the metric does not support", { ...base, metrics: ["tokens.total"], groupBy: "shape" }],
+    ["INVALID_FILTER", "an unknown filter field", { ...base, filters: [{ field: "session.mdl", op: "EQ", value: "x" }] }],
+    ["INVALID_FILTER", "DESCENDANT_OF on a field that is not a path", { ...base, filters: [{ field: "session.model", op: "DESCENDANT_OF", value: "x" }] }],
+    ["INVALID_FILTER", "GTE on a field that is not a date", { ...base, filters: [{ field: "session.shape", op: "GTE", value: "x" }] }],
+    ["INVALID_FILTER", "a tool filter over a session metric", { ...base, filters: [{ field: "tool.name", op: "EQ", value: "Bash" }] }],
+    ["INVALID_FILTER", "IN without an array", { ...base, filters: [{ field: "session.model", op: "IN", value: "x" }] }],
+    ["VALIDATION", "no metrics", { ...base, metrics: [] }],
+    ["VALIDATION", "more than six metrics", { ...base, metrics: ["sessions.count", "tokens.total", "tokens.output", "tokens.cache_read", "cost.estimated", "focus.time", "tools.calls"] }],
+    ["VALIDATION", "a duplicated metric", { ...base, metrics: ["sessions.count", "sessions.count"] }],
+    ["VALIDATION", "a missing timeDimension", { metrics: ["sessions.count"] }],
+    ["VALIDATION", "a non-date start", { ...base, timeDimension: { granularity: null, start: "May 1", end: "2026-05-31" } }],
+    ["VALIDATION", "end before start", { ...base, timeDimension: { granularity: null, start: "2026-05-31", end: "2026-05-01" } }],
+    ["VALIDATION", "an unknown granularity", { ...base, timeDimension: { granularity: "fortnight", ...MAY } }],
+    ["VALIDATION", "an unknown groupBy", { ...base, groupBy: "branch" }],
+    ["VALIDATION", "a limit above 500", { ...base, limit: 501 }],
+    ["VALIDATION", "a non-boolean fresh", { ...base, fresh: "yes" }],
+    ["VALIDATION", "nine filters", { ...base, filters: Array.from({ length: 9 }, () => ({ field: "session.shape", op: "EQ", value: "other" })) }],
+  ];
+
+  for (const [code, what, body] of cases) {
+    it(`400 ${code} on ${what}`, async () => {
+      const res = await http().post("/query").send(body);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe(code);
+      expect(res.body.error.message.length).toBeGreaterThan(10);
+    });
+  }
+
+  it("names the valid metric ids when the id is wrong", async () => {
+    const res = await http().post("/query").send({ ...base, metrics: ["tokens.totl"] });
+    expect(res.body.error.message).toContain("tokens.total");
+    expect(res.body.error.details.field).toBe("metrics[0]");
+  });
+});

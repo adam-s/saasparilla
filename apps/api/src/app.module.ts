@@ -4,6 +4,9 @@ import { TerminusModule } from "@nestjs/terminus";
 import { DbModule } from "./db.ts";
 import { HealthController } from "./health.controller.ts";
 import { IngestModule } from "./ingest/ingest.module.ts";
+import { LlmController } from "./llm/llm.controller.ts";
+import { PerfController } from "./perf.controller.ts";
+import { QueryModule } from "./query/query.module.ts";
 import { RedisModule } from "./redis.ts";
 
 @Module({
@@ -13,7 +16,8 @@ import { RedisModule } from "./redis.ts";
     DbModule,
     RedisModule,
     IngestModule,
+    QueryModule,
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, PerfController, LlmController],
 })
 export class AppModule {}
