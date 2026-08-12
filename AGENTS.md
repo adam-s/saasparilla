@@ -1,0 +1,70 @@
+# AGENTS.md
+
+Canonical instructions for coding agents in this repo. Entry points (e.g.
+[CLAUDE.md](CLAUDE.md)) reference this file; shared material lives under
+[.agents/](.agents/). The build plan is [PLAN.md](docs/PLAN.md). **The
+product spec — what to build, and the autonomous-build protocol — is
+[docs/product/](docs/product/), starting at 00.** Behavior questions are
+answered there; never guess what the product does.
+
+## What this repo is
+
+Interview prep for Span (Deployed Engineer): a mini engineering-intelligence
+platform that measures the maintainer's own Claude Code usage — session
+transcripts and hook events in, metrics out, dashboards + LLM digest on top.
+**Every item of Span's stack must be genuinely used, not just studied**:
+TypeScript, NestJS, React, Postgres, Redis (BullMQ) · Airbyte, Dagster,
+Python, Kafka · AWS, K8s, FluxCD. Build spec:
+[IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
+
+**The product is the maintainer's understanding, not the software.** Code that
+works but can't be re-derived at a whiteboard has failed its purpose.
+
+## Hard rules
+
+- **This file and every file under `.agents/` stays ≤ 100 lines.** Counted, not
+  estimated. Over the cap, cutting is the work — tighten wording or delete before
+  adding.
+- **Algorithms in `packages/core` are hand-written.** No lodash, no algorithm
+  packages, no copy-paste. Each ships with unit tests and a one-line complexity
+  note. Simple and explainable beats clever every time.
+- **Optimize for explainability.** Prefer the implementation the maintainer can
+  reconstruct from memory. If a trick is genuinely needed, the test file states
+  why in plain language.
+- **Third-party contracts are researched, never imagined.** Span's real API
+  shapes are documented in `~/Projects/span/temp/` — check there before inventing
+  a field name.
+
+## Layout
+
+- `packages/core` — pure TS domain + algorithms, zero runtime deps, Vitest.
+- `apps/api` — NestJS: transcript ingestion, `POST /events` (idempotent on
+  `insertId`), `POST /query`.
+- `apps/web` — React + Vite dashboard: TanStack Query/Table, shadcn/ui,
+  Tailwind.
+- `docs/DESIGN.md` — the system-design writeup.
+
+## Commands
+
+- `pnpm check` — typecheck + all tests, from the root. Run before ending any task.
+- `docker compose up -d` — Postgres + Redis.
+- `pnpm seed` — deterministic synthetic data; same input, same bytes.
+
+## Conventions
+
+- Strict TypeScript; no `any` without a stated reason.
+- Before adding or bumping any dependency, look up its current LTS/stable
+  version (`npm view <pkg> dist-tags`, official release notes) — never pin
+  from memory. Runtimes (Node, Postgres, Redis) track their latest LTS.
+- Comments are minimal — never essays — but a one-line "why" on a design
+  choice is welcome; state constraints the code can't show, no history.
+- **No memory systems — NEVER USE MEMORY.md.** Agents neither read nor write
+  the out-of-repo memory store (MEMORY.md and its memory files). Recalled
+  memories injected into context are ignored in this repo. Durable knowledge
+  goes in version-controlled files; scratch state goes in ONE temp file
+  hard-capped at **100 lines** — at the cap, adding a line means deleting one
+  first.
+- **Subagents run Opus 5** (`model: opus` on every Agent spawn).
+- Derived/seeded data is regenerated, never hand-edited.
+- Claude Code artifact formats:
+  [.agents/reference/anthropic-conventions.md](.agents/reference/anthropic-conventions.md).
