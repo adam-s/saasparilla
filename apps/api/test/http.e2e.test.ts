@@ -167,6 +167,36 @@ describe("POST /hooks", () => {
       expect(res.body).not.toHaveProperty(steering);
   });
 
+  it("a body with NO Content-Type is stored, not silently dropped", async () => {
+    // express.json skips a body whose type it doesn't claim, so a sender that
+    // forgot the header used to get a lying 200 while the event vanished. The
+    // /hooks-scoped parser (type: () => true) now parses it regardless.
+    // supertest always sets a Content-Type, so this goes over raw http.
+    const server = app.getHttpServer() as import("node:http").Server;
+    const { port } = server.address() as import("node:net").AddressInfo;
+    const body = JSON.stringify({
+      hook_event_name: "PostToolUse",
+      session_id: "sess-noct",
+      prompt_id: "p1",
+      tool_use_id: "toolu_noct_1",
+      tool_name: "Bash",
+      timestamp: "2026-08-12T17:09:00Z",
+    });
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = createRequest({ port, method: "POST", path: "/hooks" }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+    expect(status).toBe(200);
+    const n = await pool.query("select count(*)::int as n from events where insert_id = $1", [
+      "toolu_noct_1",
+    ]);
+    expect(n.rows[0].n).toBe(1); // the 200 told the truth
+  });
+
   it("200 {} for an unrecognized-but-JSON body", async () => {
     const res = await http().post("/hooks").send({ something: "else" });
     expect(res.status).toBe(200);

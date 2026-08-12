@@ -11,6 +11,13 @@ import { setupSwagger } from "./swagger.ts";
 export function configureApp(app: INestApplication): void {
   // Enforced by the parser, not by a content-length check: a chunked request
   // declares no length, so a header check alone is trivially bypassable.
+  //
+  // /hooks parses ANY content type as JSON. Its contract answers 200 to
+  // everything that parses, so a sender with a MISSING Content-Type used to
+  // get a lying 200 while express.json silently skipped the body — the event
+  // was dropped with no signal to either side. Mounted first so it claims
+  // /hooks before the general parser.
+  app.use("/hooks", json({ limit: MAX_BODY_BYTES, type: () => true }));
   app.use(json({ limit: MAX_BODY_BYTES }));
   app.useGlobalGuards(new MediaTypeGuard());
   app.useGlobalFilters(new ApiErrorFilter());

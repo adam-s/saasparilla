@@ -3,6 +3,7 @@
 // focus time are computed in packages/core over raw rows — deliberately not in
 // SQL, because those algorithms are the point of this project.
 import { Inject, Injectable } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import type { Pool } from "pg";
 import { coverage, isDescendantPath, LruTtl, percentile, type Interval } from "core";
 import { PG_POOL } from "../db.ts";
@@ -28,14 +29,20 @@ function keyOf(key: RowKey): string {
   return JSON.stringify([key.label, key.key, key.bucket]);
 }
 
-/** How long the ingest watermark version is trusted without re-reading it. */
-const WATERMARK_TTL_MS = Number(process.env["WATERMARK_TTL_MS"] ?? 5_000);
-
 @Injectable()
 export class QueryService {
-  private readonly watermark = new LruTtl<string, number>(1, WATERMARK_TTL_MS);
+  /** How long the watermark version is trusted without re-reading it. Read
+   * via ConfigService at DI time, NOT process.env at module scope — imports
+   * are hoisted, so a module-scope read runs before a test's beforeAll can
+   * set the variable, and the knob silently does nothing. */
+  private readonly watermark: LruTtl<string, number>;
 
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(PG_POOL) private readonly pool: Pool,
+    config: ConfigService,
+  ) {
+    this.watermark = new LruTtl(1, Number(config.get("WATERMARK_TTL_MS") ?? 5_000));
+  }
 
   /** The bucketing timezone, echoed in every response (01-domain.md §Time). */
   get timezone(): string {

@@ -1,0 +1,53 @@
+M3 gate evidence — 2026-08-12 (after two adversarial review passes)
+
+## review pass 1 — 4 blockers, all real, all fixed
+B1 Date.parse leniency: 2026-02-30 reached Postgres → 500 on four endpoints.
+   isDateString now round-trips through Date.UTC; leap days still pass.
+B2 forged /sessions cursor → 500: unsigned codec + SQL casts. Payload now
+   validated (numeric sortKey ≤40 chars, uuid id) → 400 INVALID_CURSOR.
+B3 e2e not deterministically green (2 failures / 13 runs under load).
+   Shared test/support.ts: unmutated TEST_* base URLs, own Redis logical
+   DBs (14/15) flushed at boot, single app.listen(0).
+B4 UNSUPPORTED_MEDIA listed in 03-api.md but unreachable (express.json
+   skips non-JSON bodies). Global MediaTypeGuard → 415; INTERNAL covered.
+minors: vacuous privacy test made real; @ApiBody + all 10 /sessions params
+documented AND asserted; tz in the /query cache key; `active` computed
+post-cache; strict integer limit parsing; 404 id echo sanitized.
+
+## review pass 2 — verdict "flip, after the one-line TTL fix"; folded in
+- WATERMARK_TTL_MS was a module-scope env read, evaluated at import before
+  tests set it (the knob did nothing) → ConfigService at DI time. The
+  reviewer's decisive repro (shell WATERMARK_TTL_MS=1) now passes: 66/66.
+- sortKey length cap (Node's 16KB header limit was the only thing stopping
+  a 20k-digit numeric overflow behind a bigger-limit proxy).
+- /hooks now parses ANY content type as JSON: a missing Content-Type used
+  to earn a lying 200 while the body was silently dropped. New raw-http
+  regression test asserts the row is stored.
+Reviewer stability evidence: 18 consecutive green suite runs post-fix, 12
+under 40 concurrent pg connections + 8 CPU burners; neither original
+failure mode recurred (baseline was 2 failures / 13 runs).
+
+## acceptance block (06-verification.md §API)
+- every 03-api.md M3 endpoint has ≥1 e2e test (12 paths; /metrics, /otel/*,
+  /mcp deferred to M5/M8 by design; /ask + /digest stubbed per gate scope)
+- every reachable error code triggered by a test incl. UNSUPPORTED_MEDIA
+  and INTERNAL (was: hand-listed and missing both)
+- cursor walk ≥3 pages stable while inserts happen (query: 15 pages real
+  data == single-page byte-identical; sessions: 8 sorts × walks, 0 dup/gap)
+- identical /query twice → zero Postgres queries (PoolStats assertion)
+- 101st request in 60s → 429 with Retry-After: 60
+- /api-docs-json contains every path + request bodies + all query params
+- fresh:true bypasses the read and repopulates (POST /query and GETs)
+
+## pnpm check (final)
+packages/core: 10 files, 98 tests — all passing (incl. isDescendantPath)
+apps/api: 7 files, 125 tests — all passing
+web build clean
+
+## reviewer oracle checks against the REAL DB (1902 sessions)
+- /query grouped numbers exact vs psql oracle incl. America/New_York
+  day boundaries; percentiles match percentile_cont to the last digit
+- tools.error_rate == sum(errors)::float8/count(*) exactly (8201 Bash calls
+  → 0.022192415559078162); no-tool-call bucket → null, never 0
+- warm /query ~0.6ms, cold 9–25ms, worst (focus.time daily × 3 months)
+  182ms vs 500ms cold budget

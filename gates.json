@@ -23,7 +23,7 @@
       "scope": "full API (03-api.md) + cache + rate limit + swagger (LLM endpoints stubbed to LLM_UNAVAILABLE)",
       "gate": "API acceptance block; e2e green",
       "artifact": "gates/M3.txt",
-      "status": "failing"
+      "status": "passing"
     },
     "M4": {
       "scope": "web app (04-web-app.md) complete, LLM panels behind the feature flag",

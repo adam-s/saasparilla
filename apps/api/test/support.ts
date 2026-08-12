@@ -1,9 +1,9 @@
 // Shared e2e plumbing.
 //
-// The base URLs come from TEST_* variables that nothing ever mutates. Reading
-// DATABASE_URL/REDIS_URL here instead would make each suite depend on which
-// suite ran first: the files share one worker process and each rewrites those
-// variables in its own beforeAll.
+// The base URLs come from TEST_* variables that no suite rewrites (bootTestApp
+// still writes DATABASE_URL/REDIS_URL for the app's own DI to read — but each
+// boot writes them fresh, so file order cannot matter the way it did when the
+// BASES themselves were read from the mutated variables).
 import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { Pool } from "pg";

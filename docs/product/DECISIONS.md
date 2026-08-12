@@ -50,6 +50,10 @@ Format: `- YYYY-MM-DD M<milestone>: <decision> — <one-line reason>.`
 - 2026-08-12 M3 review: `configureApp()` (bootstrap.ts) is the only place a Nest app is configured; main.ts and both e2e suites call it. A body limit or filter applied in one and not the other is a difference that makes the suite lie about the server.
 - 2026-08-12 M3 review: e2e base URLs come from `TEST_DATABASE_URL`/`TEST_REDIS_URL`, which nothing mutates. Reading `DATABASE_URL` made each suite depend on which suite ran first, since they share a worker process and each rewrites it.
 - 2026-08-12 M3 review: the test app calls `app.listen(0)` once. Otherwise supertest opens and closes an ephemeral server per request — a hundred listen/close cycles in the rate-limit burst, and the best explanation for an unreproducible 404 seen under load.
+- 2026-08-12 M3 review 2: `WATERMARK_TTL_MS` moved to ConfigService at DI time. The module-scope `process.env` read ran at import — before any test's beforeAll could set it — so the "configurable" knob did nothing; the reviewer's shell-env repro proved it. It was the app's only module-scope env read, now gone.
+- 2026-08-12 M3 review 2: /hooks parses ANY content type as JSON (`type: () => true`, scoped mount). A sender with a missing Content-Type used to get a lying 200 while express.json silently skipped the body — the event dropped with no signal to either side.
+- 2026-08-12 M3 review 2: the /sessions cursor sortKey is capped at 40 chars. Node's 16 KB header limit is all that stopped a 20k-digit numeric from overflowing Postgres; behind a proxy with a larger URL limit that 500 returns, so the cap is explicit.
+- 2026-08-12 M3 review 2: a cursor replayed under a different sort returns a well-defined suffix of the new ordering, not an error — the cursor carries no sort identity. Accepted as GIGO; noted so M4's infinite scroll resets the cursor on any sort change.
 - 2026-08-12 M3: rate limiting keys on `req.ip` with Express's `trust proxy` off — correct while nothing sits in front of the API, but M7's K8s ingress will collapse every client into one bucket. Revisit when the ingress lands, not before.
 
 ## Conflicts

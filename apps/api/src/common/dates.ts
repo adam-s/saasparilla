@@ -9,7 +9,9 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
  * enough: V8 falls back to a lenient parser for out-of-range ISO dates, so
  * `2026-02-30` parses happily (to March 2) and then reaches Postgres, which
  * raises "date/time field value out of range" — a client input turning into a
- * 500. The round-trip is what rejects the overflow.
+ * 500. The round-trip is what rejects the overflow. Known false negative:
+ * years 0000–0099 are rejected too (Date.UTC maps year 26 to 1926) — a 400
+ * on a range no data can occupy, accepted.
  */
 export function isDateString(value: unknown): value is string {
   if (typeof value !== "string" || !DATE_RE.test(value)) return false;

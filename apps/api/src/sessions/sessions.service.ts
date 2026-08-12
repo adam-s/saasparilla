@@ -277,7 +277,11 @@ export class SessionsService {
       throw e;
     }
     const sortKey = String(payload.sortKey);
-    if (!/^-?\d+(\.\d+)?$/.test(sortKey)) throw this.badCursor("its sort key is not a number");
+    // the length cap is load-bearing: Node's 16 KB header limit incidentally
+    // stops a 20k-digit sortKey from overflowing Postgres numeric today, but
+    // behind a proxy with a larger URL limit that 500 comes back
+    if (sortKey.length > 40 || !/^-?\d+(\.\d+)?$/.test(sortKey))
+      throw this.badCursor("its sort key is not a number");
     if (!UUID_RE.test(payload.id)) throw this.badCursor("its id is not a session id");
     return { sortKey, id: payload.id };
   }
