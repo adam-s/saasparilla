@@ -53,6 +53,16 @@ export class LlmService {
             ? AnthropicApiProvider.fromEnv()
             : null;
       this.resolved = named;
+      // Say so, loudly and once. `resolveProvider` AUTO-DETECTS `claude` on
+      // PATH, so a long-running dev API can spend plan-billed calls without
+      // anyone choosing to — four calls in this repo's own audit table have no
+      // deliberate command behind them. A process that can spend should say
+      // that it can, at the moment it decides.
+      if (this.provider !== null)
+        this.log.warn(
+          `LLM provider '${named}' is LIVE in this process — /ask and the digest will spend ` +
+            "real plan-billed calls. Start with LLM_PROVIDER=none for verifier or demo runs.",
+        );
     } catch (error) {
       // `LLM_PROVIDER=anthropic-api` with no key lands here. Degrading to
       // "none" rather than rethrowing is deliberate: an unbootable API is a

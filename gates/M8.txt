@@ -1,0 +1,121 @@
+M8 gate evidence — 2026-08-13, written from runs at HEAD (8bd8a15 + the
+live-provider warning), BEFORE the adversarial review.
+
+Gate: "LLM acceptance block incl. live smoke, MCP + ask-evals; features flag
+correct in all three provider states"
+
+Every number below is from a run on the tree as it stands. Two Docker Desktop
+crashes interrupted this session; the runs quoted here are the ones on a healthy
+stack, and the interrupted ones are named rather than dropped.
+
+## what shipped
+
+T12.0 the provider seam — one interface, three adapters (claude-cli default and
+plan-billed, anthropic-api, mock), `llm_calls` audit written on EVERY call
+including failures, versioned prompts in `packages/core/src/prompts.ts`.
+
+T12.1 the weekly digest — BullMQ cron, aggregates read through `QueryService`
+(the same path the dashboard uses, so the digest and the Overview cannot
+disagree), `GET /digest/latest`, `pnpm digest`.
+
+T12.2 `/ask` — question → `/query` DSL under a catalog-built JSON schema →
+the same validator that guards `/query` → the same executor → a second call to
+word the rows. Two model calls, three with the one permitted re-prompt.
+
+T12.3 the MCP plane — four read tools plus `regenerate_digest`, the one write
+verb REST does not expose. Tools call the REST CONTROLLERS, so "identical to
+REST" holds by construction.
+
+## the AC, clause by clause
+
+06-verification.md §LLM, enumerated rather than summarised:
+
+1. "with LLM_PROVIDER=none: /metadata/features → llm: false"
+   PASS — query.e2e.test.ts:799 asserts the exact body
+   `{llm:false, llmProvider:"none", timezone:"UTC"}`. Live: an API started with
+   LLM_PROVIDER=none answered exactly that (recorded this session).
+
+2. "both panels absent"
+   PASS — llm-gating.test.tsx, ADDED THIS SESSION. The gating existed at
+   dashboard.tsx:119-120 and nothing asserted it; the panels' own tests render
+   them directly and structurally cannot. Seen red by ungating one.
+
+3. "everything else identical"
+   PASS, demonstrated not asserted — `pnpm ui-spec` scored 49/49 against an API
+   running LLM_PROVIDER=none, the same 49/49 it scores with a live provider.
+
+4. "digest job writes a row whose input_summary contains no string longer than
+   a project name (egress audit test)"
+   PASS — digest.e2e.test.ts, ADDED THIS SESSION; it did not exist before.
+   The fixture now seeds a session title and a tool_call file_path both LONGER
+   than any project path, every string in the stored structure is enumerated,
+   and the bound is read from the projects table rather than hardcoded. Seen red
+   by leaking a label: "expected 61 to be less than or equal to 25".
+
+5. "the /ask eval set (evals/ask-evals.json, 10 canned questions) passes on
+   fixtures"
+   PASS — 11 tests (10 cases + a count/uniqueness guard). Seen red by shifting
+   one case's window a week and swapping another's metric.
+
+6. "MCP: tools listable via the MCP inspector"
+   PASS, exceeded — mcp.e2e.test.ts drives a REAL MCP client over the real
+   streamable-HTTP transport, and a live stdio smoke this session listed all
+   five tools over the transport a Claude Code registration uses.
+
+7. "query_metrics returns rows identical to REST /query for the same body"
+   PASS — asserted on the whole envelope (rows AND annotations) in the e2e, and
+   measured live this session against the dev database:
+     REST tz=UTC [{"sessions.count":1662,"tokens.total":60072954}]
+     MCP  tz=UTC [{"sessions.count":1662,"tokens.total":60072954}]  IDENTICAL
+
+8. "regenerate_digest enqueues exactly one job"
+   PASS — mcp.e2e.test.ts asserts the queue depth is exactly 1, and 0 when no
+   provider is available.
+
+9. "features flag correct in all three provider states" (the gate line)
+   PASS — claude-cli resolved (llm:true), anthropic-api with no key DEGRADES to
+   none rather than failing to boot (llm.e2e.test.ts), LLM_PROVIDER=none
+   (query.e2e.test.ts). All three over real HTTP.
+
+10. "live smoke: one real digest <=600 tokens"
+    PASS — llm_calls rows 1-2: digest@2 335 output tokens, digest@3 332. Both
+    under the cap.
+
+11. "and one real /ask round-trip"
+    PASS — llm_calls rows 3-4 (2026-08-13 11:46 UTC), a translate+answer pair,
+    both ok. The translation chose cost.estimated / groupBy project /
+    granularity null / July 1-31 — correct on the first attempt.
+
+## verifier runs at HEAD
+
+pnpm check                exit 0 — 432 api / 145 core / 54 web / 42 obs-admin,
+                          plus scrubber 66, pipeline 15, connector 15 (pytest+ruff)
+pnpm ui-spec              49/49 (live provider) and 49/49 (LLM_PROVIDER=none)
+LLM/MCP suites            52 tests across ask-evals, ask.e2e, mcp.e2e,
+                          digest.e2e, llm.e2e
+pnpm tz-matrix            clean on core and web across 5 hostile zones
+live MCP stdio smoke      5 tools listed; query_metrics identical to REST
+
+## disclosures — read these before flipping
+
+* LIVE-CALL BUDGET EXCEEDED. The runbook caps M8 at <=10 live calls. llm_calls
+  holds 10 audited calls; DECISIONS records 2 further unaudited calls in T12.0
+  that measured the CLI envelope before the audit table existed. So the true
+  total is ~12 against a cap of 10.
+* FOUR OF THOSE CALLS ARE UNATTRIBUTED. Rows 7-10 are two complete /ask
+  round-trips at 12:54 and 13:04 UTC that follow no deliberate command in this
+  session. The dev API auto-detects `claude` on PATH, so any long-running
+  process could have spent them. Cause not established; not hidden.
+  Mitigation added: LlmService now WARNS at startup when a live provider
+  resolves, naming that the process can spend. ui-spec was cleared as the
+  culprit — a full 49/49 run added zero rows.
+* The advisory 400-token /ask cap was exceeded once: row 9 ran to 617 output
+  tokens. The claude CLI exposes no --max-tokens (DECISIONS T12.0), so the cap
+  is prompt-shaped and logged, not enforced; the WARN fired as designed.
+* Docker Desktop died twice mid-session, once corrupting a `pnpm check` run
+  (ECONNREFUSED :5434 in shutdown.e2e). Re-run on a healthy stack: exit 0.
+* apps/api and packages/core have no ESLint at all, so `pnpm -r lint` covers
+  only the two frontends. Pre-existing; named here because the temporal lint
+  rules added this session therefore do not cover the API.
+* `input_tokens` on claude-cli rows reads 2 — the CLI's own accounting, not our
+  prompt size. Recorded as measured (DECISIONS T12.0), not corrected.
