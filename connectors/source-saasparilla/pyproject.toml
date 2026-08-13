@@ -1,0 +1,28 @@
+[project]
+name = "source-saasparilla"
+version = "0.1.0"
+description = "Airbyte source connector reading saasparilla's own /query API"
+requires-python = ">=3.11,<3.13"
+dependencies = ["airbyte-cdk>=7.25.1"]
+
+[dependency-groups]
+dev = ["pytest>=9.1.1", "ruff>=0.16.2"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["source_saasparilla"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The package sits at the project root (not src/), and pytest's rootdir is not
+# on sys.path by default under uv's isolated env.
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

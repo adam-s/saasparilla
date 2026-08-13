@@ -30,3 +30,6 @@ __pycache__/
 # dagster local run storage (a per-machine sqlite instance, not shared state)
 pipeline/.dg/
 pipeline/*.db
+
+# connector CLI scratch (configs/catalogs are written per-run, often with hosts)
+connectors/*/secrets/
