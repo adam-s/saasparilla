@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 import psycopg
+from confluent_kafka import TopicPartition
 
 from scrubber.config import Config
 from scrubber.consumer import ScrubberConsumer
@@ -161,3 +162,23 @@ def test_a_garbled_header_is_left_unmeasured() -> None:
     before = histogram_count()
     consumer.handle(FakeMessage(GOOD, headers=[("received_at", b"not-a-number")]))
     assert histogram_count() == before
+
+
+class SeekSpy:
+    def __init__(self) -> None:
+        self.seeked: list[object] = []
+
+    def seek(self, partition: object) -> None:
+        self.seeked.append(partition)
+
+
+def test_rewind_seeks_a_topic_partition_not_the_message() -> None:
+    # confluent_kafka's seek() takes a TopicPartition and RAISES on a Message,
+    # which would turn "Postgres blinked" into a crashed consumer — the one
+    # path the drills cannot see, because the message is never redelivered.
+    spy = SeekSpy()
+    ScrubberConsumer.rewind(spy, FakeMessage(GOOD, partition=2, offset=41))
+    assert len(spy.seeked) == 1
+    seeked = spy.seeked[0]
+    assert isinstance(seeked, TopicPartition)
+    assert (seeked.topic, seeked.partition, seeked.offset) == ("usage-events", 2, 41)

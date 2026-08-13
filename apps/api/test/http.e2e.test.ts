@@ -8,6 +8,7 @@ import type { INestApplication } from "@nestjs/common";
 import { Pool } from "pg";
 import { request as createRequest } from "node:http";
 import { bootTestApp } from "./support.ts";
+import { PG_POOL } from "../src/db.ts";
 
 let app: INestApplication;
 let pool: Pool;
@@ -32,6 +33,20 @@ describe("the application boots", () => {
     const res = await http().get("/healthz");
     expect([200, 503]).toContain(res.status);
     expect(res.body.info ?? res.body.details).toBeDefined();
+  });
+});
+
+describe("the pool survives Postgres", () => {
+  it("handles the idle-client 'error' event instead of dying with it", () => {
+    // pg emits 'error' on every idle client it loses when Postgres restarts,
+    // and an unhandled 'error' event is an uncaught exception: the M6
+    // Postgres-down drill found the whole API process gone after a
+    // `docker compose restart postgres`. A restart is maintenance.
+    const appPool = app.get<Pool>(PG_POOL);
+    expect(appPool.listenerCount("error")).toBeGreaterThan(0);
+    expect(() =>
+      appPool.emit("error", new Error("terminating connection due to administrator command")),
+    ).not.toThrow();
   });
 });
 

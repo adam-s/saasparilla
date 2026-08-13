@@ -135,3 +135,12 @@ def test_a_retry_does_not_move_the_redaction_counter() -> None:
     store = FakeStore(raise_error=psycopg.OperationalError("down"))
     process(message(payload={"title": "AKIAIOSFODNN7EXAMPLE"}), store)
     assert counter_value("aws-key") == before
+
+
+def test_null_bytes_are_stripped_at_the_storage_boundary() -> None:
+    # Postgres jsonb cannot hold U+0000. Letting it through would dead-letter
+    # the message for a reason its sender could not act on.
+    store = FakeStore()
+    outcome = process(message(payload={"title": "we\u0000ird", "session_id": "s"}), store)
+    assert outcome.verdict is Verdict.STORED
+    assert store.rows[0]["payload"]["title"] == "weird"

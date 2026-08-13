@@ -11,11 +11,13 @@ import logging
 import time
 from collections.abc import Callable
 
-from confluent_kafka import Consumer, KafkaError, KafkaException, Message, Producer
+from confluent_kafka import Consumer, KafkaError, KafkaException, Message, Producer, TopicPartition
 
 from .config import Config
 from .pipeline import Outcome, Verdict, process
 from .store import Store
+
+RETRY_BACKOFF_S = 1.0
 
 log = logging.getLogger("scrubber")
 
@@ -102,6 +104,16 @@ class ScrubberConsumer:
             self.processed += 1
         return outcome
 
+    @staticmethod
+    def rewind(consumer: Consumer, message: Message) -> None:
+        """Put the consume position back on this message so the next poll
+        redelivers it.
+
+        seek() takes a TopicPartition, NOT a Message — passing the message
+        raises, which would turn "Postgres blinked" into a crashed consumer.
+        """
+        consumer.seek(TopicPartition(message.topic(), message.partition(), message.offset()))
+
     def run(self, should_stop: Callable[[], bool] | None = None) -> None:
         consumer = self._build_consumer()
         self._consumer = consumer
@@ -130,8 +142,8 @@ class ScrubberConsumer:
                         "retriable failure at offset %s: %s", message.offset(), outcome.error
                     )
                     self.store.close()
-                    consumer.seek(message)
-                    time.sleep(1.0)
+                    self.rewind(consumer, message)
+                    time.sleep(RETRY_BACKOFF_S)
                     continue
 
                 # A dead-lettered offset is committed like any other: it has

@@ -19,7 +19,7 @@ from pydantic import ValidationError
 from .metrics import observe_journey, record_redactions
 from .models import UsageEvent
 from .redact import redact_json
-from .reduce import strip_bodies
+from .reduce import strip_bodies, strip_null_bytes
 from .store import Store
 
 
@@ -62,8 +62,10 @@ def process(raw: bytes, store: Store, received_at_ms: int | None = None) -> Outc
     except NON_RETRIABLE as e:
         return Outcome(Verdict.DEAD_LETTER, error=f"{type(e).__name__}: {e}")
 
-    # 1. Bodies: dropped before anything else looks at the payload.
-    payload: dict[str, Any] = strip_bodies(event.payload)
+    # 1. Bodies: dropped before anything else looks at the payload. Null bytes
+    # go with them — Postgres jsonb cannot hold U+0000, and a message carrying
+    # one would otherwise dead-letter for a reason the sender could not act on.
+    payload: dict[str, Any] = strip_null_bytes(strip_bodies(event.payload))
     # 2. Secrets in what survives — titles, branch names, paths.
     payload, counts = redact_json(payload)
     redactions = sum(counts.values())

@@ -1,7 +1,7 @@
 // pg Pool as a Nest provider. One pool per process; the query counter exists
 // so tests can assert cache hits (a second identical /query must not reach
 // Postgres) without mocking the driver.
-import { Global, Inject, Module, type OnModuleDestroy } from "@nestjs/common";
+import { Global, Inject, Logger, Module, type OnModuleDestroy } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Pool } from "pg";
 
@@ -22,6 +22,15 @@ export class PoolStats {
         const pool = new Pool({
           connectionString: config.getOrThrow<string>("DATABASE_URL"),
           max: Number(config.get("PG_POOL_MAX") ?? 10),
+        });
+        // Without this listener the process DIES when Postgres restarts: pg
+        // emits 'error' on every idle client it loses ("terminating connection
+        // due to administrator command"), and an unhandled 'error' event is an
+        // uncaught exception. Found by the M6 Postgres-down drill — a database
+        // restart is maintenance, not an outage of the API. The pool discards
+        // the broken client and dials a new one on the next query.
+        pool.on("error", (error) => {
+          new Logger("PgPool").warn(`idle client dropped: ${error.message}`);
         });
         const query = pool.query.bind(pool);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- pg's query() is heavily overloaded; the passthrough keeps every signature

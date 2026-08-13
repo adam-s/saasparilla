@@ -15,7 +15,8 @@
 //   5. broker down    the outbox accumulates, the API stays healthy, it drains
 //   6. poison         a bad message goes to the DLT and the partition flows on
 //   7. scrubber down  consumer lag rises on the API's /metrics, then clears
-//   8. queues clean   every BullMQ failed queue is empty at the end
+//   8. postgres down  the consumer parks and redelivers; nothing dead-letters
+//   9. queues clean   every BullMQ failed queue is empty at the end
 //
 // Usage: node scripts/pipeline-drills.mjs [--keep] [--verbose]
 import { spawn } from "node:child_process";
@@ -409,8 +410,55 @@ async function drillScrubberDown() {
   record("nothing was lost while it was down", landed === 5, `${landed}/5`);
 }
 
+async function drillPostgresDown() {
+  log("drill 8 — Postgres down: the consumer parks, it does not crash or dead-letter");
+  // Ordering matters: the events must already be ON the topic before Postgres
+  // goes away, because the relay reads the outbox from the same database.
+  await stop(scrubber);
+  scrubber = null;
+  for (let i = 0; i < 3; i += 1)
+    await post(event(`drill-pgdown-${i}`, { session_id: "sess-pgdown" }));
+  const published = await until(
+    async () => (await count("select count(*) from outbox where published_at is null")) === 0,
+    30_000,
+    250,
+  );
+  record("the events are on the topic before the outage", published !== null, `${published} ms`);
+
+  await run("docker", ["compose", "stop", "postgres"]);
+  await startScrubber();
+  // Long enough for several poll/retry cycles: with a bad rewind the loop
+  // raises on the first one and the consumer stops consuming for good.
+  await sleep(6_000);
+  const health = await fetch(`${SCRUBBER}/healthz`)
+    .then((r) => r.json())
+    .catch(() => ({ consuming: false }));
+  record(
+    "the consumer survives a database outage and keeps consuming",
+    health.consuming === true,
+    JSON.stringify(health),
+  );
+  record("a database outage does not dead-letter anything", health.deadLettered === 0, JSON.stringify(health));
+
+  log("   restarting Postgres");
+  await run("docker", ["compose", "start", "postgres"]);
+  const recovered = await until(
+    async () =>
+      (await count("select count(*) from events where insert_id like 'drill-pgdown-%'")) === 3,
+    90_000,
+    500,
+  );
+  record("the parked messages land once it returns", recovered !== null, `${recovered ?? ">90000"} ms`);
+
+  // The API must survive it too. pg emits 'error' on every idle client lost
+  // to a restart, and an unhandled 'error' event kills the process — which is
+  // exactly what this drill found the first time it ran.
+  const apiAlive = await waitForHttp(`${API}/healthz`, 30_000);
+  record("the API survived the restart and answers again", apiAlive !== null, `${apiAlive ?? ">30000"} ms`);
+}
+
 async function drillQueuesClean() {
-  log("drill 8 — the job spine is clean");
+  log("drill 9 — the job spine is clean");
   const samples = await scrape(API);
   const failed = samples.filter((s) => s.name === "bullmq_jobs_failed");
   const offenders = failed.filter((s) => s.value > 0).map((s) => `${s.labels.queue}=${s.value}`);
@@ -434,6 +482,7 @@ try {
   await drillBrokerDown();
   await drillPoison();
   await drillScrubberDown();
+  await drillPostgresDown();
   await drillQueuesClean();
 } catch (e) {
   record("the drills ran to completion", false, e.message);
