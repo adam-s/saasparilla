@@ -31,6 +31,7 @@ from datetime import datetime
 
 import dagster as dg
 import psycopg
+
 # By NAME, not `dg.AssetExecutionContext`: Dagster matches the annotation
 # textually and rejects the dotted form.
 from dagster import AssetExecutionContext
@@ -125,10 +126,25 @@ group by 1, 2
 """
 
 
+def upstream(stream: str) -> list[dg.AssetKey]:
+    """The Airbyte stream this mart reads — but only in `analytics` mode.
+
+    Declared conditionally because the dependency is REAL only when Airbyte is
+    the source: in `public` mode the mart reads the app schema and depends on
+    nothing Dagster knows about. A hardcoded dep would make the whole
+    definitions load fail on a machine with no Airbyte, which is the one
+    property the marts must not lose. It is also what gives
+    AutomationCondition.eager() something to be eager ABOUT — without it,
+    "rematerialize when upstream lands" has no upstream.
+    """
+    return [dg.AssetKey(f"raw_{stream}")] if source_schema() == "analytics" else []
+
+
 @dg.asset(
     partitions_def=daily,
     group_name="marts",
     kinds={"postgres"},
+    deps=upstream("sessions"),
     description="Per-day, per-project token and cost totals — the same aggregates /query computes.",
     automation_condition=dg.AutomationCondition.eager(),
 )
@@ -150,6 +166,7 @@ def mart_daily_usage(context: AssetExecutionContext) -> dg.MaterializeResult:
     partitions_def=daily,
     group_name="marts",
     kinds={"postgres"},
+    deps=upstream("tool_calls"),
     description="Per-day, per-tool call counts, error counts and in-day p95 duration.",
     automation_condition=dg.AutomationCondition.eager(),
 )
@@ -172,5 +189,7 @@ def partition_keys_between(start: str, end: str) -> list[str]:
     return [
         key
         for key in daily.get_partition_keys()
-        if datetime.fromisoformat(start) <= datetime.fromisoformat(key) <= datetime.fromisoformat(end)
+        if datetime.fromisoformat(start)
+        <= datetime.fromisoformat(key)
+        <= datetime.fromisoformat(end)
     ]

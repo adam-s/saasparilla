@@ -1,0 +1,198 @@
+"""The mart contract: recompute-and-replace, partition-scoped, mode-agnostic.
+
+These run against a throwaway database built from the real migrations, so the
+SQL under test is the SQL that ships — not a copy of it in a fixture.
+"""
+
+import os
+from datetime import datetime, timedelta, timezone
+
+import psycopg
+import pytest
+
+from pipeline.defs.marts import (
+    DAILY_USAGE_SQL,
+    TOOL_STATS_SQL,
+    replace_partition,
+    source_table,
+)
+
+DAY = "2026-03-04"
+OTHER_DAY = "2026-03-05"
+
+
+def test_the_migrations_actually_replayed(conn: psycopg.Connection) -> None:
+    # An empty replay would give every test below an empty database and a
+    # uniformly green suite, so assert the schema is really there.
+    with conn.cursor() as cur:
+        cur.execute(
+            "select count(*) from information_schema.tables "
+            "where table_schema in ('public', 'analytics')"
+        )
+        assert cur.fetchone()[0] >= 8
+
+
+def seed(
+    conn: psycopg.Connection, *, day: str = DAY, sessions: int = 3, cost: float | None = 1.5
+) -> None:
+    """One project, N sessions on `day`, each with two tool calls."""
+    start = datetime.fromisoformat(day).replace(tzinfo=timezone.utc) + timedelta(hours=9)
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            "insert into projects (id, path, name) values (%s, %s, %s) on conflict do nothing",
+            ("-demo-proj", "demo.proj", "proj"),
+        )
+        for index in range(sessions):
+            # sessions.id is a uuid column, so the id has to be a real one —
+            # the day goes in the last 12 hex digits to keep days distinct.
+            session_id = f"{index:08d}-0000-4000-8000-{day.replace('-', '')}0000"
+            cur.execute(
+                """insert into sessions (id, project_id, started_at, ended_at, turn_count,
+                       input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                       est_cost_usd, model)
+                   values (%s, %s, %s, %s, 4, 100, 40, 500, 20, %s, 'claude-opus-5')""",
+                (session_id, "-demo-proj", start, start + timedelta(minutes=30), cost),
+            )
+            for call in range(2):
+                cur.execute(
+                    """insert into tool_calls (id, session_id, turn_idx, name, started_at,
+                           duration_ms, is_error)
+                       values (%s, %s, 0, %s, %s, %s, %s)""",
+                    (
+                        f"toolu_{index}_{call}_{day}",
+                        session_id,
+                        "Bash",
+                        start + timedelta(minutes=call),
+                        100 * (call + 1),
+                        call == 1,
+                    ),
+                )
+
+
+def materialize(conn: psycopg.Connection, day: str = DAY) -> None:
+    replace_partition(
+        conn,
+        "analytics.mart_daily_usage",
+        day,
+        DAILY_USAGE_SQL.format(sessions=source_table("sessions")),
+    )
+    replace_partition(
+        conn,
+        "analytics.mart_tool_stats",
+        day,
+        TOOL_STATS_SQL.format(tool_calls=source_table("tool_calls")),
+    )
+
+
+def rows(conn: psycopg.Connection, table: str) -> list[tuple]:
+    """Everything but `materialized_at` — the timestamp is expected to move on
+    a re-materialization; the DATA is what must not."""
+    with conn.cursor() as cur:
+        cur.execute(f"select * from {table} order by 1, 2")
+        columns = [d.name for d in cur.description]
+        keep = [i for i, name in enumerate(columns) if name != "materialized_at"]
+        return [tuple(row[i] for i in keep) for row in cur.fetchall()]
+
+
+def test_a_partition_materializes_the_expected_aggregates(conn: psycopg.Connection) -> None:
+    seed(conn)
+    materialize(conn)
+    usage = rows(conn, "analytics.mart_daily_usage")
+    assert len(usage) == 1
+    day, project, sessions, input_tokens, output_tokens, cache_read, cache_creation, cost = usage[0]
+    assert (str(day), project, sessions) == (DAY, "-demo-proj", 3)
+    assert (input_tokens, output_tokens, cache_read, cache_creation) == (300, 120, 1500, 60)
+    assert float(cost) == pytest.approx(4.5)
+
+    tools = rows(conn, "analytics.mart_tool_stats")
+    assert len(tools) == 1
+    _, tool_name, calls, errors, duration_sum, p95 = tools[0]
+    assert (tool_name, calls, errors, duration_sum) == ("Bash", 6, 3, 900)
+    assert p95 == 200
+
+
+def test_re_materializing_a_partition_is_a_no_op_on_the_row_set(conn: psycopg.Connection) -> None:
+    # The claim the whole design exists for: run it twice, get the same rows.
+    # An INSERT-only mart would double every number here.
+    seed(conn)
+    materialize(conn)
+    first = (rows(conn, "analytics.mart_daily_usage"), rows(conn, "analytics.mart_tool_stats"))
+    materialize(conn)
+    materialize(conn)
+    assert (
+        rows(conn, "analytics.mart_daily_usage"),
+        rows(conn, "analytics.mart_tool_stats"),
+    ) == first
+
+
+def test_a_partition_replaces_stale_rows_rather_than_merging(conn: psycopg.Connection) -> None:
+    seed(conn)
+    materialize(conn)
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute("delete from sessions where id::text like '00000002%'")  # one session goes away
+    materialize(conn)
+    usage = rows(conn, "analytics.mart_daily_usage")
+    assert usage[0][2] == 2, "the mart still reports a session the source no longer has"
+
+
+def test_materializing_one_day_leaves_other_days_alone(conn: psycopg.Connection) -> None:
+    seed(conn, day=DAY)
+    seed(conn, day=OTHER_DAY)
+    materialize(conn, DAY)
+    materialize(conn, OTHER_DAY)
+    before = rows(conn, "analytics.mart_daily_usage")
+    assert {str(row[0]) for row in before} == {DAY, OTHER_DAY}
+
+    materialize(conn, DAY)  # re-run ONE partition
+    assert rows(conn, "analytics.mart_daily_usage") == before
+
+
+def test_cost_is_null_not_zero_when_no_session_has_a_price(conn: psycopg.Connection) -> None:
+    # 01-domain.md: an unknown model costs null, never 0. A mart that
+    # coalesced to 0 would turn "we cannot price this" into "this was free".
+    seed(conn, cost=None)
+    materialize(conn)
+    assert rows(conn, "analytics.mart_daily_usage")[0][7] is None
+
+
+def test_an_empty_day_materializes_to_no_rows_not_a_zero_row(conn: psycopg.Connection) -> None:
+    materialize(conn, "2026-03-09")
+    assert rows(conn, "analytics.mart_daily_usage") == []
+
+
+def test_the_mart_is_identical_in_either_mode(conn: psycopg.Connection, database: str) -> None:
+    """The gate's phrase, made executable.
+
+    `analytics` mode reads Airbyte's synced copy; `public` mode reads the app
+    schema. If the warehouse copy is faithful, the marts must be byte-equal —
+    that equality is the only thing that makes a mart-backed number
+    trustworthy.
+    """
+    seed(conn)
+    with conn.transaction(), conn.cursor() as cur:
+        # Stand in for Airbyte's landed tables: same columns, plus the
+        # _airbyte_* metadata its destination adds, so the mart SQL is proven
+        # to ignore the extra columns rather than to have never met them.
+        for table in ("sessions", "tool_calls"):
+            cur.execute(f"create table analytics.raw_{table} as select * from public.{table}")
+            cur.execute(
+                f"alter table analytics.raw_{table} "
+                f"add column _airbyte_raw_id text, add column _airbyte_extracted_at timestamptz, "
+                f"add column _airbyte_meta jsonb, add column _airbyte_generation_id bigint"
+            )
+
+    os.environ["ELT_SOURCE_SCHEMA"] = "public"
+    materialize(conn)
+    from_app = (rows(conn, "analytics.mart_daily_usage"), rows(conn, "analytics.mart_tool_stats"))
+
+    os.environ["ELT_SOURCE_SCHEMA"] = "analytics"
+    assert source_table("sessions") == 'analytics."raw_sessions"'
+    materialize(conn)
+    from_warehouse = (
+        rows(conn, "analytics.mart_daily_usage"),
+        rows(conn, "analytics.mart_tool_stats"),
+    )
+
+    os.environ["ELT_SOURCE_SCHEMA"] = "public"
+    assert from_warehouse == from_app
+    assert from_app[0] != [], "both modes produced nothing — the comparison proved nothing"

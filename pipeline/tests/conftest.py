@@ -12,7 +12,6 @@ is findable.
 """
 
 import os
-import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -35,8 +34,11 @@ def _admin(sql: str) -> None:
 def database() -> Iterator[str]:
     _admin(f"drop database if exists {TEST_DB} with (force)")
     _admin(f"create database {TEST_DB}")
+    files = sorted(MIGRATIONS.glob("*.sql"))
+    # A silently empty glob would build an empty database and green the suite.
+    assert len(files) >= 5, f"expected the real migrations, found {len(files)} in {MIGRATIONS}"
     with psycopg.connect(TEST_URL) as conn:
-        for path in sorted(MIGRATIONS.glob("*.sql")):
+        for path in files:
             with conn.transaction(), conn.cursor() as cur:
                 cur.execute(path.read_text())
     os.environ["DATABASE_URL"] = TEST_URL
@@ -63,17 +65,10 @@ def conn(database: str) -> Iterator[psycopg.Connection]:
         yield connection
 
 
-def migrations_are_readable() -> bool:
-    """Guard against a silently empty replay — an empty migrations dir would
-    give every test an empty database and a green suite."""
-    return len(list(MIGRATIONS.glob("*.sql"))) >= 5
-
-
-def git_tracked(path: Path) -> bool:
-    result = subprocess.run(
-        ["git", "ls-files", "--error-unmatch", str(path)],
-        cwd=REPO,
-        capture_output=True,
-        check=False,
-    )
-    return result.returncode == 0
+@pytest.fixture(autouse=True)
+def default_source_mode() -> Iterator[None]:
+    """Every test starts in `public` mode. The either-mode test flips it, and
+    a leaked flip would silently retarget every test after it."""
+    os.environ["ELT_SOURCE_SCHEMA"] = "public"
+    yield
+    os.environ["ELT_SOURCE_SCHEMA"] = "public"

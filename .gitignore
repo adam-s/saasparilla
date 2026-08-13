@@ -26,3 +26,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
+
+# dagster local run storage (a per-machine sqlite instance, not shared state)
+pipeline/.dg/
+pipeline/*.db
