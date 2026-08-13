@@ -11,11 +11,13 @@
     "build": "nest build",
     "start": "node dist/main.js",
     "digest": "nest build && node --env-file-if-exists=.env dist/llm/digest-cli.js",
-    "ask": "nest build && node --env-file-if-exists=.env dist/llm/ask-cli.js"
+    "ask": "nest build && node --env-file-if-exists=.env dist/llm/ask-cli.js",
+    "mcp": "node --env-file-if-exists=.env dist/mcp/mcp-stdio.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.116.0",
     "@confluentinc/kafka-javascript": "1.10.0",
+    "@modelcontextprotocol/sdk": "1.30.0",
     "@nestjs/bullmq": "^11.0.5",
     "@nestjs/common": "^11.1.29",
     "@nestjs/config": "^4.0.4",

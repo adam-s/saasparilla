@@ -15,6 +15,7 @@
     "ingest": "pnpm --filter api ingest",
     "digest": "pnpm --filter api digest",
     "ask": "pnpm --filter api ask",
+    "mcp": "pnpm --filter api mcp",
     "ui-spec": "node scripts/ui-spec.mjs",
     "obs:up": "node scripts/obs.mjs up",
     "obs:down": "node scripts/obs.mjs down",

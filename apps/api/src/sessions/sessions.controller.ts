@@ -16,7 +16,7 @@ import {
   type TurnRow,
 } from "./sessions.service.ts";
 
-const LIST_PARAMS = new Set([
+export const LIST_PARAMS = new Set([
   "cursor",
   "limit",
   "sort",
@@ -28,9 +28,9 @@ const LIST_PARAMS = new Set([
   "q",
   "fresh",
 ]);
-const SORTS: SortField[] = ["started_at", "duration", "tokens", "cost"];
+export const SORTS: SortField[] = ["started_at", "duration", "tokens", "cost"];
 const DEFAULT_LIMIT = 50;
-const MAX_LIMIT = 200;
+export const MAX_LIMIT = 200;
 /** 03-api.md: `active` = ended within the last five minutes. */
 const ACTIVE_WINDOW_MS = 5 * 60_000;
 const INTEGER_RE = /^\d+$/;

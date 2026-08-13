@@ -31,11 +31,11 @@ const TOP_LEVEL = new Set([
   "cursor",
   "fresh",
 ]);
-const GROUP_BYS: GroupByDim[] = ["project", "model", "tool", "shape"];
-const GRANULARITIES: Granularity[] = ["hour", "day", "week", "month"];
+export const GROUP_BYS: GroupByDim[] = ["project", "model", "tool", "shape"];
+export const GRANULARITIES: Granularity[] = ["hour", "day", "week", "month"];
 
 /** field → the ops it accepts. The op table IS the filter contract. */
-const FIELD_OPS: Record<FilterField, FilterOp[]> = {
+export const FIELD_OPS: Record<FilterField, FilterOp[]> = {
   "project.id": ["EQ", "IN"],
   "project.path": ["EQ", "IN", "DESCENDANT_OF"],
   "session.model": ["EQ", "IN"],

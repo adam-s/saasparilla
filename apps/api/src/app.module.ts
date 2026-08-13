@@ -8,6 +8,7 @@ import { DbModule } from "./db.ts";
 import { HealthController } from "./health.controller.ts";
 import { IngestModule } from "./ingest/ingest.module.ts";
 import { LlmModule } from "./llm/llm.module.ts";
+import { McpModule } from "./mcp/mcp.module.ts";
 import { PerfController } from "./perf.controller.ts";
 import { QueryModule } from "./query/query.module.ts";
 import { RedisModule } from "./redis.ts";
@@ -26,6 +27,7 @@ import { SessionsModule } from "./sessions/sessions.module.ts";
     SessionsModule,
     MetricsModule,
     LlmModule,
+    McpModule,
   ],
   controllers: [HealthController, PerfController],
 })
