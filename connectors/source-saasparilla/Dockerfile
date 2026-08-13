@@ -25,4 +25,4 @@ ENV PATH="/airbyte/integration_code/.venv/bin:$PATH" \
 ENTRYPOINT ["python", "/airbyte/integration_code/main.py"]
 
 LABEL io.airbyte.name=airbyte/source-saasparilla \
-      io.airbyte.version=0.1.0
+      io.airbyte.version=0.2.0

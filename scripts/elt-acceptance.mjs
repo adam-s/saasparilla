@@ -142,6 +142,16 @@ async function clauseRawRowsExist() {
     // …and the watermark itself is recent. The gap check above cannot see
     // rows ABOVE the watermark, so on its own it calls a week-stale copy
     // perfect. This is the half that notices the sync stopped.
+    // An EMPTY warehouse table would make the lag expression coalesce to 0 —
+    // vacuously "fresh". Assert the watermark exists before trusting it.
+    const watermark = await psql(
+      `select coalesce(max(${cursor})::text, 'NONE') from analytics.raw_${table}`,
+    );
+    record(
+      `analytics.raw_${table} has a watermark to be fresh against`,
+      watermark !== "NONE",
+      watermark,
+    );
     const lagSeconds = Number(
       await psql(
         `select coalesce(extract(epoch from ` +
@@ -169,9 +179,20 @@ async function busiestWeek() {
     "select to_char(date_trunc('day', started_at at time zone 'UTC'), 'YYYY-MM-DD') as d " +
       `from ${table} group by 1 order by count(*) desc limit 1`,
   );
+  // …and never running into today. Clause 1 permits the warehouse copy to
+  // lag by up to FRESHNESS_LIMIT_S, so a window touching the present would
+  // compare a mart built from a legitimately-behind copy against a live
+  // /query and fail intermittently on today's row.
+  const latestAllowed = new Date();
+  latestAllowed.setUTCDate(latestAllowed.getUTCDate() - 2);
+  const start = new Date(`${day}T00:00:00Z`);
+  const lastStart = new Date(latestAllowed);
+  lastStart.setUTCDate(lastStart.getUTCDate() - 6);
+  const anchor = start > lastStart ? lastStart : start;
+
   const days = [];
   for (let offset = 0; offset < 7; offset += 1) {
-    const date = new Date(`${day}T00:00:00Z`);
+    const date = new Date(anchor);
     date.setUTCDate(date.getUTCDate() + offset);
     days.push(date.toISOString().slice(0, 10));
   }
@@ -345,6 +366,11 @@ async function clauseMartEqualsQueryTime(days) {
     .filter((line) => line.trim() !== "");
 
   const single_mismatches = [];
+  // Day-set equality here too: iterating only the mart is the same subset
+  // shape B1 condemned, one level down.
+  const singleMartDays = new Set(martSingle.map((line) => line.split(":")[0]));
+  for (const day of singleByDay.keys())
+    if (!singleMartDays.has(day)) single_mismatches.push(`${day}: in /query, absent from the mart`);
   for (const line of martSingle) {
     const [day, sessions, tokens] = line.split(":");
     const api = singleByDay.get(day);

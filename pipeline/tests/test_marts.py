@@ -235,3 +235,72 @@ def test_the_partition_window_is_utc_regardless_of_the_session_timezone(
                 )
                 rows_out = cur.fetchall()
         assert rows_out == [(DAY, 4)], f"session tz {session_tz} changed the partition: {rows_out}"
+
+
+def test_a_null_token_column_is_stored_coalesced_and_diverges_from_the_api(
+    conn: psycopg.Connection,
+) -> None:
+    """What the coalesce actually does — and what it does NOT do.
+
+    The M7 review caught this claiming to reconcile the mart with /query. It
+    cannot: the catalog computes sum(input_tokens + output_tokens), which
+    DROPS a row where either side is NULL, while summing the columns
+    separately keeps the non-NULL side. The coalesce only protects this
+    table's `not null` columns from an all-NULL group.
+
+    `public.sessions` declares these NOT NULL, so a NULL can only arrive via
+    the warehouse copy — a sync-fidelity defect, and clause 3 failing on it
+    is the correct alarm rather than a false one.
+    """
+    start = datetime.fromisoformat(DAY).replace(tzinfo=timezone.utc) + timedelta(hours=9)
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            "insert into projects (id, path, name) values (%s, %s, %s) on conflict do nothing",
+            ("-demo-proj", "demo.proj", "proj"),
+        )
+        # Only reachable through the nullable warehouse copy, so build the
+        # stand-in and point the mart at it.
+        cur.execute("create table analytics.raw_sessions (like public.sessions including defaults)")
+        cur.execute("alter table analytics.raw_sessions alter column input_tokens drop not null")
+        cur.execute(
+            """insert into analytics.raw_sessions (id, project_id, started_at, ended_at,
+                   turn_count, input_tokens, output_tokens, cache_read_tokens,
+                   cache_creation_tokens, est_cost_usd, model)
+               values (%s,%s,%s,%s,1,null,5,0,0,1.0,'claude-opus-5'),
+                      (%s,%s,%s,%s,1,7,3,0,0,1.0,'claude-opus-5')""",
+            (
+                "aaaaaaaa-0000-4000-8000-000000000001",
+                "-demo-proj",
+                start,
+                start,
+                "aaaaaaaa-0000-4000-8000-000000000002",
+                "-demo-proj",
+                start,
+                start,
+            ),
+        )
+
+    # Only the usage mart reads sessions; the tool mart needs its own
+    # stand-in to exist before analytics mode can materialize anything.
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            "create table analytics.raw_tool_calls (like public.tool_calls including defaults)"
+        )
+
+    os.environ["ELT_SOURCE_SCHEMA"] = "analytics"
+    try:
+        materialize(conn, DAY)
+    finally:
+        os.environ["ELT_SOURCE_SCHEMA"] = "public"
+
+    row = rows(conn, "analytics.mart_daily_usage")[0]
+    _, _, _, input_tokens, output_tokens, *_ = row
+    # Coalesced, not NULL — the `not null` column is satisfied.
+    assert (input_tokens, output_tokens) == (7, 8)
+
+    # And the divergence the old comment claimed to have closed is REAL:
+    with conn.cursor() as cur:
+        cur.execute("select sum(input_tokens + output_tokens) from analytics.raw_sessions")
+        api_expression = cur.fetchone()[0]
+    assert api_expression == 10
+    assert input_tokens + output_tokens == 15, "mart and API differ under NULL — by design, tested"

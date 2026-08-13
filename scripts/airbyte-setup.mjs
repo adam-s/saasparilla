@@ -12,9 +12,9 @@
 // gitignored — they are local-instance secrets, and a local secret in git is
 // still a secret in git).
 //
-// The CUSTOM connector (connectors/source-saasparilla) is registered
-// separately — see gates/M7.txt for the four calls, since a custom
-// definition needs the config API (/api/v1) rather than the public one.
+// The CUSTOM connector (connectors/source-saasparilla) is registered by
+// `node scripts/airbyte-register-connector.mjs` — a custom definition needs
+// the CONFIG api (/api/v1), which this script does not otherwise touch.
 //
 // Usage: node scripts/airbyte-setup.mjs [--sync] [--json]
 import { readFileSync } from "node:fs";

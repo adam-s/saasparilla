@@ -101,12 +101,20 @@ select
   date_trunc('day', started_at at time zone 'UTC')::date as day,
   project_id,
   count(*)                          as sessions,
-  -- coalesce per ROW, not per column: the API computes
-  -- sum(input_tokens + output_tokens) and this mart stores the two sums
-  -- separately, which diverge the moment one column is NULL and the other
-  -- is not. `public` declares them NOT NULL; Airbyte's landed copy makes
-  -- EVERY column nullable, so the guarantee does not survive the trip and
-  -- the mart restores it explicitly (M7 review).
+  -- These coalesces guard THIS TABLE's `not null` columns (migration 0005),
+  -- nothing more: `public.sessions` declares the token columns NOT NULL, but
+  -- Airbyte's landed copy makes every column nullable, so an all-NULL group
+  -- would otherwise insert NULL and abort the partition.
+  --
+  -- They do NOT reconcile the mart with the API, and an earlier comment here
+  -- claimed they did — they cannot. The catalog computes
+  -- sum(input_tokens + output_tokens), which DROPS a row where either side is
+  -- NULL; summing the columns separately keeps the non-NULL side either way,
+  -- with or without coalesce (proved: 15, 15, 10 on a two-row case). If a NULL
+  -- token value ever reaches the warehouse, the mart and /query WILL disagree
+  -- and clause 3 will fail — correctly, because the source declares those
+  -- columns NOT NULL and a NULL there is a sync-fidelity defect, not a
+  -- rounding difference. test_marts.py pins exactly this.
   sum(coalesce(input_tokens, 0))         as input_tokens,
   sum(coalesce(output_tokens, 0))        as output_tokens,
   sum(coalesce(cache_read_tokens, 0))    as cache_read_tokens,
