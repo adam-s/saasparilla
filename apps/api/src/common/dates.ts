@@ -2,6 +2,8 @@
 // Everything the API accepts and returns as a date is a calendar date in the
 // server timezone (01-domain.md §Time semantics), never an instant.
 
+import { addCalendarDays, calendarDateIn } from "core";
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -29,21 +31,18 @@ export function iso(value: Date | null | undefined): string | null {
   return value === null || value === undefined ? null : `${value.toISOString().slice(0, 19)}Z`;
 }
 
-/** Today as YYYY-MM-DD in `tz`. en-CA is the locale whose short date IS ISO. */
+/** Today as YYYY-MM-DD in `tz`.
+ *
+ *  Delegates to core so the API and the web app run the SAME conversion, with
+ *  the same guard. Two copies of this existed, byte-identical and unchecked,
+ *  which is precisely the gap every timezone defect in this repo lived in. */
 export function todayIn(tz: string, now: Date = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: tz,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(now);
+  return calendarDateIn(tz, now);
 }
 
 /** `days` before the given calendar date, as YYYY-MM-DD. */
 export function daysBefore(date: string, days: number): string {
-  const shifted = new Date(`${date}T00:00:00Z`);
-  shifted.setUTCDate(shifted.getUTCDate() - days);
-  return shifted.toISOString().slice(0, 10);
+  return addCalendarDays(date, -days);
 }
 
 /** The default window used by every endpoint that does not require a range. */

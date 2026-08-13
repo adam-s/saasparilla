@@ -4,6 +4,7 @@ export * from "./types.ts";
 export * from "./shape.ts";
 export * from "./pricing.ts";
 export * from "./format.ts";
+export * from "./time.ts";
 export * from "./prompts.ts";
 export * from "./alg/heap.ts";
 export * from "./alg/intervals.ts";

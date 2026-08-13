@@ -7,6 +7,7 @@
     "scrubber": "cd services/scrubber && uv run --quiet python -m scrubber",
     "scrubber:check": "cd services/scrubber && uv run --quiet pytest -q && uv run --quiet ruff check . && uv run --quiet ruff format --check .",
     "pipeline:drills": "node scripts/pipeline-drills.mjs",
+    "tz-matrix": "node scripts/tz-matrix.mjs",
     "scripts:syntax": "for f in scripts/*.mjs scripts/lib/*.mjs; do node --check \"$f\" || exit 1; done; echo \"scripts:syntax: all verifier scripts parse\"",
     "metric-ids": "node scripts/metric-id-grep.mjs",
     "dev": "pnpm --parallel --filter ./apps/* dev",

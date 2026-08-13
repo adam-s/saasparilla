@@ -14,6 +14,7 @@
 // to a DATE requires a zone (`todayIn`), and everything downstream is arithmetic
 // on date STRINGS, which needs no zone at all. Passing a `Date` where a window
 // is wanted no longer type-checks.
+import { addCalendarDays, calendarDateIn } from "core"
 import type { Granularity } from "./types"
 
 export const RANGE_KEYS = ["7d", "30d", "90d", "all"] as const
@@ -39,21 +40,14 @@ export function isRangeKey(value: string | null): value is RangeKey {
  * answer "what day is it" with the same algorithm and the same zone.
  */
 export function todayIn(timeZone: string, now: Date = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(now)
+  return calendarDateIn(timeZone, now)
 }
 
 /** Shift a calendar date by whole days. UTC is a neutral frame for the
  *  arithmetic here, never a claim about anyone's zone — the string goes in and
  *  comes back out in the same calendar. Mirrors the API's `daysBefore`. */
 export function addDays(date: string, days: number): string {
-  const shifted = new Date(`${date}T00:00:00Z`)
-  shifted.setUTCDate(shifted.getUTCDate() + days)
-  return shifted.toISOString().slice(0, 10)
+  return addCalendarDays(date, days)
 }
 
 /** Inclusive window ending on `today`. "all" starts at the earliest session's
