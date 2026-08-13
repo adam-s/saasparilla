@@ -282,14 +282,43 @@ describe("the egress audit — what leaves the machine", () => {
     // THE DATABASE: a project path, a project name, a shape id, an ISO date, or
     // the analytics zone. A new field carrying anything else fails here, no
     // matter how short it is — which a length bound would have waved through.
+    // Values and keys are collected separately because they are different
+    // kinds of thing. A VALUE is data — it came from the database and must be
+    // an id the database still holds. A KEY is structure — a field name chosen
+    // by DigestInput — except in `shapes`, which is a keyed record whose keys
+    // ARE data. So keys are checked against the field names plus the same
+    // allow-list, which lets shape ids through and makes a NEW field fail until
+    // somebody looks at it.
     const strings: string[] = [];
+    const keys: string[] = [];
     const walk = (value: unknown): void => {
       if (typeof value === "string") strings.push(value);
       else if (Array.isArray(value)) value.forEach(walk);
       else if (value !== null && typeof value === "object")
-        Object.values(value as Record<string, unknown>).forEach(walk);
+        for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+          keys.push(key);
+          walk(nested);
+        }
     };
     walk(summary);
+
+    /** DigestInput's field names, pinned. Not a convenience list — it is the
+     *  point: a field added to the summary fails here until someone decides
+     *  whether it may leave the machine. */
+    const FIELDS = new Set([
+      "weekStart",
+      "weekEnd",
+      "timezone",
+      "totals",
+      "projects",
+      "sessions",
+      "tokens",
+      "costUsd",
+      "focusSeconds",
+      "project",
+      "shapes",
+      "previous",
+    ]);
 
     const { rows: projects } = await pool.query<{ path: string; name: string }>(
       "select path, name from projects",
@@ -308,10 +337,12 @@ describe("the egress audit — what leaves the machine", () => {
     expect(projects.length).toBeGreaterThan(0);
     expect(strings.length).toBeGreaterThan(0);
 
-    const unexpected = strings.filter(
-      (value) => !allowed.has(value) && !/^\d{4}-\d{2}-\d{2}$/.test(value),
-    );
+    expect(keys.length).toBeGreaterThan(0);
+    const isDate = (value: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const unexpected = strings.filter((value) => !allowed.has(value) && !isDate(value));
     expect(unexpected).toEqual([]);
+    const unexpectedKeys = keys.filter((key) => !FIELDS.has(key) && !allowed.has(key));
+    expect(unexpectedKeys).toEqual([]);
 
     // And the length bound as well, at the tightest value the data permits —
     // both checks, since one catches long prose and the other catches a short

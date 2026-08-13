@@ -56,7 +56,16 @@ const target = filter === null ? ["-r"] : ["--filter", filter];
  *  different string between two runs and every pre-existing failure is
  *  reported as newly introduced. Found by the self-check below, which flagged a
  *  planted failure that the baseline was also failing. Durations are stripped
- *  anyway, in case a future vitest adds one here too. */
+ *  anyway, in case a future vitest adds one here too.
+ *
+ *  The optional leading group is pnpm's own prefix. `pnpm -r test` — which is
+ *  what the no-argument invocation documented above runs — writes every child
+ *  line as `packages/core test:  FAIL  <file> > <suite> > <test>`, and an
+ *  anchored /^\s*FAIL/ matched NONE of them. So the whole diff, the per-test
+ *  naming and the confirm-before-report logic were inert in exactly the mode a
+ *  reader gets by typing the command with no flags; only `--filter` worked.
+ *  The package is kept in the identity, because two workspaces can hold the
+ *  same test path and a bare filename would merge them. */
 function run(zone) {
   const result = spawnSync("pnpm", [...target, "test"], {
     env: { ...process.env, TZ: zone },
@@ -65,8 +74,10 @@ function run(zone) {
   });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   const failures = new Set(
-    [...output.matchAll(/^\s*FAIL\s+(.+?)\s*$/gm)].map((match) =>
-      match[1].trim().replace(/\s+\d+(?:\.\d+)?\s*m?s$/, ""),
+    [...output.matchAll(/^(?:(\S+)\s+\w+:\s+)?\s*FAIL\s+(.+?)\s*$/gm)].map((match) =>
+      `${match[1] === undefined ? "" : `${match[1]} `}${match[2]}`
+        .trim()
+        .replace(/\s+\d+(?:\.\d+)?\s*m?s$/, ""),
     ),
   );
   return { failures, crashed: result.status !== 0 && failures.size === 0, output };

@@ -1,5 +1,5 @@
-M8 gate evidence — 2026-08-13, rewritten at HEAD after adversarial review
-round 2 returned DO NOT FLIP (2 blockers, 2 majors, 5 minors).
+M8 gate evidence — 2026-08-13. Three adversarial review rounds: 1 and 2
+returned DO NOT FLIP; round 3 returned FLIP with no blockers and no majors.
 
 Rewritten, not amended. Evidence that accumulates round by round keeps the
 claims each round refuted, which is what blocked M7's third and fifth rounds.
@@ -59,18 +59,30 @@ REST" holds by construction.
 
 4. "digest job writes a row whose input_summary contains no string longer than
    a project name (egress audit test)"
-   PASS, and the check is now stricter than the clause. See the divergence note
-   in disclosures: read literally the bound is unsatisfiable, because the
-   fixture's project NAMES are `busy` and `quiet` (5 chars) while the summary
-   legitimately carries project paths, ISO dates, shape ids and a zone.
+   PASS, with a divergence from the clause as written — see disclosures. Read
+   literally the bound is unsatisfiable: the fixture's project NAMES are `busy`
+   and `quiet` (4-5 chars) while the summary legitimately carries project
+   paths, ISO dates, shape ids and a zone, all longer.
 
    Rather than paraphrase the bound — which is what round 2 caught — every
    string in the stored structure is now checked against an allow-list built
    FROM THE DATABASE: a project path, a project name, a shape id, an ISO date,
-   or the analytics zone. Prose fails regardless of length, which the old
-   length bound would have waved through. The length bound is kept as well.
-   Seen red twice: on a leaked label ("expected 61 to be <= 25") and, after the
-   rewrite, on a planted "Refactor the auth middleware in login.ts".
+   or the analytics zone. The length bound is kept alongside it.
+
+   The two are INCOMPARABLE, not one stricter than the other, and round 3 was
+   right to object to the earlier wording here. The allow-list catches a 4-char
+   leak the length bound passes (`branch: "main"`, demonstrated); the length
+   bound is what pins the 25-char ceiling. `explore-heavy` satisfies the
+   allow-list while exceeding the AC's literal 5-char reading. Both are
+   asserted because neither implies the other, and neither IS the clause.
+
+   Object KEYS are checked too, against the field names plus the same
+   allow-list — `shapes` is a keyed record whose keys are data, and a walk over
+   values alone let a prose key through (round 3, minor 4). A NEW field now
+   fails until somebody decides it may leave the machine.
+
+   Seen red four times: a leaked label ("expected 61 to be <= 25"), a planted
+   sentence, a planted 4-char `branch`, and a planted prose KEY.
 
 5. "the /ask eval set (evals/ask-evals.json, 10 canned questions) passes on
    fixtures"
@@ -214,13 +226,55 @@ m4 nothing asserted what an MCP client sees when the limiter fires. CLOSED: it
    before any tool is chosen — now asserted, with that reasoning stated.
 m5 rate-limit.e2e was missing from the verifier table. CLOSED above.
 
+## round 3 findings, and what closed them
+
+Round 3 re-measured every figure in this file itself, ran five source
+mutations (all caught), recomputed the answer-prompt hash independently, and
+reproduced the digest@3/@4 byte-identity. No blockers, no majors. Its five
+minors, and what was done:
+
+m1 tz-matrix's no-argument invocation — the one documented at the top of the
+   script — could not parse its own input. `pnpm -r test` prefixes every child
+   line (`packages/core test:  FAIL  …`), which an anchored /^\s*FAIL/ matched
+   ZERO times, so the baseline diff, the per-test naming and the whole
+   confirm-before-report machinery round 2 rebuilt were inert in that mode.
+   No false PASS was reachable (an unparsed non-zero run reads as `crashed`,
+   which reports) but a real failure surfaced as "suite did not run" with no
+   test named. CLOSED: the prefix is parsed and the package kept in the
+   failure identity, since two workspaces can hold the same test path. Seen
+   red on round 3's own experiment (old script "suite did not run", new script
+   names the test), and then proved on a REAL no-argument run rather than a
+   stub: with a failure planted in packages/core, `pnpm tz-matrix --zones
+   Pacific/Kiritimati` reported "1 pre-existing failure(s)" and subtracted it
+   correctly. The old parser saw zero FAIL lines on that same run, which its
+   crash branch reads as "the baseline failed to execute" — exit 2, wrong
+   message. A green run could not have distinguished the two.
+m2 `second.failures` is not baseline-subtracted, so a flake in a file that
+   also carries a pre-existing failure would be confirmed by the file-match
+   rule. NOT CHANGED, deliberately: that is the over-reporting the runner's
+   header chooses on purpose, and round 3 marked it UNVERIFIED by execution.
+   A false FAIL costs a re-run; a false PASS costs this gate.
+m3 this file claimed the egress check was "stricter than the clause" while its
+   own disclosure said it was not the clause. CLOSED: clause 4 now says the two
+   bounds are incomparable and asserts both.
+m4 the egress walk collected object VALUES only, and `shapes` is a keyed
+   record whose keys are data — so a prose KEY could pass. CLOSED: keys are now
+   checked against DigestInput's field names plus the same allow-list. Seen red
+   on a planted `notes: { "Refactor the auth middleware": 1 }` — both the new
+   field name and the prose key reported.
+m5 03-api.md promises POST /otel/v1/* which the router does not serve, and
+   serves /metadata/ingest which the table does not list. Pre-existing and
+   outside this gate; carried to M9 rather than fixed under a gate review.
+
 ## disclosures — read these before flipping
 
 * SPEC DIVERGENCE, logged (DECISIONS M8 review-2b): 06-verification.md §LLM
   bounds the digest summary's strings by "a project name". Taken literally that
-  is unsatisfiable by the shipped structure. The test asserts a stricter
-  property instead (every string is an id the database already holds) rather
-  than a looser paraphrase, but it is NOT the clause as written.
+  is unsatisfiable by the shipped structure. The test asserts a DIFFERENT
+  property instead — every string is an id the database already holds, plus the
+  length ceiling — rather than a looser paraphrase. The two bounds are
+  incomparable and neither IS the clause; round 3 corrected an earlier claim
+  here that called the replacement "stricter".
 * LIVE-CALL BUDGET EXCEEDED. The runbook caps M8 at <=10 live calls. llm_calls
   holds 10 audited calls; DECISIONS records 2 further unaudited calls in T12.0
   that measured the CLI envelope before the audit table existed. So the true
