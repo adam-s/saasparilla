@@ -13,10 +13,13 @@
     "obs:up": "node scripts/obs.mjs up",
     "obs:down": "node scripts/obs.mjs down",
     "obs:status": "node scripts/obs.mjs status",
+    "bench": "node scripts/api-bench.mjs",
     "gates": "node scripts/gates.mjs status",
     "harness:assert": "node scripts/assert-harness.mjs"
   },
   "devDependencies": {
+    "autocannon": "8.0.0",
+    "core": "workspace:*",
     "playwright": "1.62.1"
   }
 }

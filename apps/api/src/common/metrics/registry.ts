@@ -31,9 +31,11 @@ export const httpDuration = new Histogram({
   name: "http_request_duration_seconds",
   help: "HTTP request duration by templated route",
   labelNames: ["route", "method", "status"],
-  // 5 ms → 5 s: the p95 budgets (50 ms warm, 500 ms cold) need resolution
-  // where they live, and anything past 5 s is already a failure.
-  buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5],
+  // 1 ms → 5 s. The low end is fine-grained because that is where this API
+  // actually lives (a warm /query answers in ~2 ms): with a first bucket of
+  // 5 ms every percentile printed as an interpolation inside it, so p50 and
+  // p95 differed only by rounding. Anything past 5 s is already a failure.
+  buckets: [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5],
   registers: [registry],
 });
 

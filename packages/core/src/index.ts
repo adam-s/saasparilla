@@ -7,6 +7,7 @@ export * from "./format.ts";
 export * from "./alg/heap.ts";
 export * from "./alg/intervals.ts";
 export * from "./alg/quickselect.ts";
+export * from "./alg/histogram-quantile.ts";
 export * from "./alg/path-tree.ts";
 export * from "./alg/sliding-window.ts";
 export * from "./alg/lru.ts";
