@@ -105,7 +105,11 @@ function realProjectNames() {
   //    after the prefix is the project as Claude Code recorded it.
   try {
     for (const entry of readdirSync(join(homedir(), ".claude", "projects"))) {
-      const match = /^-Users-[^-]+-Projects-(.+)$/.exec(entry);
+      // `-Users-` is macOS; Linux stores `-home-`. Written for one platform,
+      // this silently UNDER-ENUMERATED on the other — the real-name check
+      // would have reported "clean" on a Linux contributor's machine while
+      // reading none of their project names.
+      const match = /^-(?:Users|home)-[^-]+-Projects-(.+)$/.exec(entry);
       sawAnything = true;
       if (match !== null && !match[1].startsWith(".")) names.add(match[1]);
     }
