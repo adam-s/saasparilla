@@ -1,4 +1,4 @@
-M5 gate evidence — 2026-08-12
+M5 gate evidence — 2026-08-12 (written after an adversarial review pass)
 
 Gate: "obs acceptance; stress.mjs green; budgets board all-green or logged"
 
@@ -6,16 +6,17 @@ Gate: "obs acceptance; stress.mjs green; budgets board all-green or logged"
 
 T9.1 metrics — prom-client registry + a metric catalog (`apps/api/src/
 common/metrics/`) that is the source of truth: every live metric is
-enumerated from it, never hand-listed. `GET /metrics`, bounded route
-labels (templated paths), HTTP middleware that counts a request even when
-a guard rejects it before the handler.
+enumerated from it, never hand-listed, and the catalog is cross-checked
+against observability.md §2 in both directions. `GET /metrics`, bounded
+route labels (templated paths), HTTP middleware that counts a request even
+when a guard rejects it before the handler.
 
 T9.2 obs stack — Prometheus (:9090) + Grafana (:3009) in their OWN compose
 project with their own lifecycle (`pnpm obs:up/down/status`). The app must
-never need it; the acceptance run proves it doesn't.
+never need it; `pnpm obs:acceptance` proves it doesn't.
 
 T9.3 api-bench — the report layer: labeled artifacts under `.perf/<label>/`
-so two runs are diffable. Budgets were ratcheted to the measured basis
+so two runs are diffable. Budgets ratcheted to a measured basis
 (DECISIONS 2026-08-12: warm 50→5, cold 500→100, events 100→25).
 
 T9.4 obs-admin (:5174) — the hand-built PromQL dashboard, including the
@@ -23,8 +24,8 @@ Budgets board where each budget id maps to a PromQL expression in
 `budget-queries.ts` (a budget without a query is a COMPILE error).
 
 T9.5 stress.mjs — the asserting backend layer, asserting budgets from
-/metrics deltas rather than the load generator's own view. Plus
-snapshot.mjs / perf-profile.mjs (report-only).
+/metrics deltas and in-run samples rather than the load generator's own
+view. Plus snapshot.mjs / perf-profile.mjs (report-only).
 
 T9.6 skills — `.agents/skills/{perf-verify,obs-verify,stress-test}/
 SKILL.md`, `.claude/skills` symlinked to it per anthropic-conventions.md.
@@ -35,30 +36,34 @@ Every command each skill names was run green before commit.
 - `pnpm check`: typecheck + lint + 163 api / 47 web / 121 core / 30
   obs-admin tests + web & obs-admin builds + metric-id grep. Exit 0.
 - `pnpm ui-spec` (production preview + live API): 43/43, exit 0.
-- `node scripts/stress.mjs --scenario all --duration 8`: 26/26, exit 0
-  (~600k requests across read-heavy, ingest-heavy, mixed,
-  rate-limit-storm).
+- `pnpm obs:acceptance`: 6/6, exit 0.
+- `node scripts/stress.mjs --scenario all --duration 8`: 32/32, exit 0
+  across read-heavy, cold-heavy, ingest-heavy, mixed, rate-limit-storm.
 - `pnpm --filter api test src/common/metrics`: 15/15.
 - `pnpm --filter api test test/metrics.e2e.test.ts`: 12/12.
 
 ## obs acceptance (06-verification.md §Obs)
 
-1. **obs stack down ⇒ dashboard unaffected.** `pnpm obs:down` removed the
-   Prometheus container (`curl :9090` → 000); `pnpm ui-spec` then ran
-   43/43. The app never reads Prometheus.
+1. **obs stack down ⇒ dashboard unaffected.** Now automated, as the spec
+   says it should be: `scripts/obs-acceptance.mjs` stops the obs compose
+   project, asserts Prometheus is gone and the API still serves /metrics,
+   runs ui-spec against the obs-less stack (43/43), restores the stack and
+   waits for every target to report up. 6/6, exit 0. It refuses to run if
+   Prometheus is already down — a run that starts with it down proves
+   nothing and would report a false PASS. Seen red: exit 1 with that
+   message.
 2. **Catalog metrics all present at /metrics with expected labels.**
    metrics.e2e.test.ts "exposes every metric the catalog marks live for
-   this process" ENUMERATES `liveApiMetrics()` — a metric added to the
-   catalog and not exposed fails. (Scrubber metrics are catalog status
-   `pending`; they arrive with the Python scrubber in M6.)
+   this process" ENUMERATES `liveApiMetrics()`. Scrubber metrics are
+   catalog status `pending` and deliberately unregistered until M6.
 3. **Route labels are templated paths, bounded cardinality.** Asserted by
    "uses the route TEMPLATE, never the raw URL" and "keeps the route label
-   under 30 distinct values under a 404 flood" (`routes.size < 30`). Live
-   confirmation: 9 distinct route label values on the running API —
-   /events /metadata/features /metadata/ingest /metadata/metrics
-   /metadata/projects /metrics /query /sessions /sessions/:id, plus
-   "unmatched". No UUIDs, no query strings.
-4. **Prometheus targets up.** `api up` (the obs-verify §1 check).
+   under 30 distinct values under a 404 flood" (`routes.size < 30`). Live:
+   11 distinct route label values on the running API — /ask /events
+   /metadata/features /metadata/ingest /metadata/metrics
+   /metadata/projects /metrics /perf/budgets /query /sessions
+   /sessions/:id. No UUIDs, no query strings.
+4. **Prometheus targets up.** `api=up`.
 
 ## budgets board (05-obs-admin §5) — board vs direct PromQL
 
@@ -67,29 +72,76 @@ straight against :9090, then compared with the rendered board at :5174
 (Playwright read, 0 console errors). They agree row for row:
 
   budget                          board      direct     verdict
-  api.query.warm.p95_ms           0.48 ms    0.4752     PASS
-  api.events.p99_ms               1.63 ms    1.625      PASS
+  api.query.warm.p95_ms           0.48 ms    0.4750     PASS
+  api.query.cold.p95_ms           24 ms      24.02      PASS
+  api.events.p99_ms               4.38 ms    4.375      PASS
   api.error_rate_5xx              0%         0          PASS
-  node.eventloop_lag.p99_ms       11 ms      11.13      PASS
+  node.eventloop_lag.p99_ms       41 ms      41.09      PASS
   pg.pool.waiting.max             0          0          PASS
   queues.failed.max               0          0          PASS
-  ingest.lag.max_s                4,103.01 s 4103       FAIL (logged)
-  api.query.cold.p95_ms           –          offline    n/a (api-bench)
+  ingest.lag.max_s                249.58 s   249.6      FAIL (logged)
   web.dom_nodes.scale_50_to_5k    –          offline    n/a (ui-spec)
   web.script_ms.overview_1k       –          offline    n/a (ui-spec)
   pipeline.event_to_pg.p95_s      –          pending    n/a (M6)
   kafka.consumer_lag.max          –          pending    n/a (M6)
 
-Board header: "6 of 7 passing" — matching the 6/7 measured directly.
+Board header: "7 of 8 passing" — matching the 7/8 measured directly.
 
-**The one FAIL, logged not weakened** (DECISIONS 2026-08-12): the 1 h
-window's first half predates a running API on this box; the watermark
-climbed 1 s/s, the signature of no sweep at all. The same query over
-5 m/15 m reads 44 s/64 s against the 120 s budget, and the 30 s sweep
-holds the lag at 22–56 s. The budget and its query are right; the metric
-is doing its job by showing a real coverage gap.
+**The one FAIL, logged not weakened** (DECISIONS 2026-08-12): two real
+causes, neither a metric artifact. Prometheus shows
+`ingest_scan_duration_seconds_count` flat at 0 from 00:51 to 01:01 UTC
+while `up{job="api"}` was 1 — a running, scraped API that swept zero
+times, resuming only after a restart; that is unexplained and carries into
+M6. Separately, sustained load starves the 30 s sweep: lag sat at 22–64 s
+all hour and climbed to 250 s during the cold-heavy stress run, so the 1 h
+max stays over budget for an hour after any load test. The budget and its
+query are correct; the metric is reporting a real coverage gap.
 
-## bugs this milestone's verifiers caught (and what fixed them)
+## what the adversarial review caught, and what fixed it
+
+A fresh-context Opus reviewer read the M5 diff against the gate list
+before this gate was flipped. It raised two blockers; both were verified
+independently before being fixed, and both were defects in HOW a budget
+was measured, not in the threshold.
+
+1. **api.query.warm.p95_ms was measuring the caller's hit rate.** It read
+   `http_request_duration_seconds{route="/query"}`, which has no
+   cache-outcome label, so "warm" meant "all /query". The same healthy
+   process reported 0.48 ms during a stress flood of one repeated body and
+   124 ms under real dashboard traffic — so the board was green only while
+   a stress run was in flight. Fixed with a new histogram,
+   `query_duration_seconds{route,outcome}`, recorded in
+   `CacheService.through`, which is the one place that knows whether the
+   cache served the request. `api.query.cold.p95_ms` became
+   PromQL-measurable at the same stroke: it had been ratcheted 500→100
+   while no asserting layer read it at all.
+2. **node.eventloop_lag.p99_ms could not go red.** prom-client resets the
+   lag histogram on every collect, so the post-run scrape reports an idle
+   window — 11 ms whether the run served 600k requests or none. Worse, a
+   process deliberately blocked 400 ms out of every 600 ms still reports
+   p99 11 ms while serving load (the stall sits above the 99th percentile
+   and vanishes) while `_max_seconds` reads 406 ms. Now sampled from
+   `nodejs_eventloop_lag_max_seconds` every 1 s during the run; max ≥ p99
+   by definition, so the substitution can only be stricter than the budget
+   asks. **Seen red**: 409.99 ms, exit 1, against a deliberately stalled
+   copy of the same dist (stall injected by a preload, no repo source
+   touched). The 1 s interval is also measured, not guessed: at 250 ms the
+   same blocked process was caught by 1 sample in 11, at 1 s by 6 of 6.
+
+Also from the review: the two M5 DECISIONS entries had been appended under
+`## Awaiting maintainer` and moved to the log proper; the ingest.lag entry
+was rewritten after Prometheus contradicted its first explanation; the
+"automated" obs-down check became a real script; a Grafana panel for the
+new metric (observability.md §2: an unwatched metric is deleted); one
+unused import.
+
+While fixing (1) the first `cold-heavy` scenario turned out to be 98.8 %
+cache hits — 784 distinct windows over a 65k-request run produced 784 cold
+observations, because Redis holds every answer for 300 s. It now uses
+`fresh: true`, the same body field api-bench's cold scenario uses, which
+skips the cache read by construction on every request.
+
+## bugs this milestone's verifiers caught earlier
 
 - **stress passed a run that measured the limiter.** The first acceptance
   run reported 22/23 while 263,625 of its /events requests were 429s — the
@@ -97,11 +149,11 @@ is doing its job by showing a real coverage gap.
   scenario whose `rate_limited_total` delta is non-zero (seen red:
   152,198 × 429, exit 1), the dedup probe names stray statuses instead of
   "10 other", and the standard raise is pinned at
-  `RATE_LIMIT_PER_MIN=10000000` in both skills and the ui-spec header.
+  `RATE_LIMIT_PER_MIN=10000000`.
 - **ui-spec's rollup check compared two different windows.** It built its
-  30-day window with `toISOString()` while the web uses local dates
-  (range.ts), so after 5pm both edges drifted a day: tree 104 vs card 181.
-  Replaying tree-vs-/query directly showed the API agreeing with itself in
-  both windows — a verifier bug, no product bug. Also: the missing-slot
-  check counted skeletons the instant the first error appeared, failing
-  healthy panels that were merely mid-fetch; it settles first now.
+  30-day window with `toISOString()` while the web uses local dates, so
+  after 5pm both edges drifted a day: tree 104 vs card 181. Replaying
+  tree-vs-/query directly showed the API agreeing with itself in both
+  windows — a verifier bug, no product bug. Also: the missing-slot check
+  counted skeletons the instant the first error appeared, failing healthy
+  panels that were merely mid-fetch; it settles first now.

@@ -114,19 +114,6 @@ function sampleDuringRun(intervalMs = 1000) {
   };
 }
 
-/** A distinct /query body per call, every one the same byte length. */
-const coldQueryBody = (n) => {
-  const day = (offset) => String((offset % 28) + 1).padStart(2, "0");
-  return JSON.stringify({
-    ...QUERY_BODY,
-    timeDimension: {
-      granularity: "week",
-      start: `2026-01-${day(n)}`,
-      end: `2026-12-${day(Math.floor(n / 28))}`,
-    },
-  });
-};
-
 async function load(request, { connections = 10, duration = DURATION } = {}) {
   return autocannon({ url: API, connections, duration, requests: [request] });
 }
@@ -146,20 +133,19 @@ const SCENARIOS = {
   // Every other scenario repeats one body and so measures the cache. This one
   // exists to make api.query.cold.p95_ms gate something: without it the budget
   // was ratcheted 500→100 while no asserting layer read it at all.
+  //
+  // `fresh: true` (the body field api-bench's cold scenario uses), not distinct
+  // bodies: Redis holds every answer for 300 s, so cache-busting by varying the
+  // window only stays cold until each variant has been seen once. Measured —
+  // 784 distinct windows over a 65 k-request run produced 784 cold
+  // observations and 64 k warm ones, i.e. a "cold" scenario that was 98.8 %
+  // cache hits. `fresh` skips the read by construction, every request.
   "cold-heavy": async () => {
-    // Fixed-width bodies (autocannon reuses the initial content-length) with
-    // 28 × 28 distinct windows — far past the 500-entry LRU within a run, so
-    // essentially every request misses and is timed as cold.
-    let n = 0;
     const request = {
       method: "POST",
       path: "/query",
       headers: JSON_HEADERS,
-      body: coldQueryBody(0),
-      setupRequest: (request) => {
-        request.body = coldQueryBody(++n);
-        return request;
-      },
+      body: JSON.stringify({ ...QUERY_BODY, fresh: true }),
     };
     const result = await load(request);
     return { result, budgets: ["api.query.cold.p95_ms"], route: "/query" };
