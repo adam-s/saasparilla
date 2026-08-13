@@ -1,0 +1,56 @@
+---
+name: obs-verify
+description: Audit the observability system itself — every catalog metric present at /metrics with expected labels, bounded label cardinality, Prometheus targets all up, budgets board agreeing with direct PromQL. Use after adding or renaming a metric, when Prometheus/Grafana or the obs-admin board looks wrong, or before flipping an obs gate.
+---
+
+# obs-verify — audit the observability system itself
+
+Four checks, in order. Scope note: the app must never *need* the obs stack —
+"dashboard fine with obs down" is ui-spec's check, not this skill's.
+
+## 1. Stack + targets
+
+- `pnpm obs:status` — bring up with `pnpm obs:up` if down.
+- Every Prometheus target healthy:
+  ```
+  curl -s localhost:9090/api/v1/targets | node -e "
+    const t = JSON.parse(require('fs').readFileSync(0)).data.activeTargets;
+    for (const a of t) console.log(a.labels.job, a.health);
+    process.exit(t.length > 0 && t.every((a) => a.health === 'up') ? 0 : 1)"
+  ```
+
+## 2. Catalog metrics present at /metrics
+
+- Run the enumerating tests (they walk the catalog — the source of truth —
+  never a hand list): `pnpm --filter api test src/common/metrics`
+  covers catalog, dashboard coverage, and bounded-label units.
+- Live e2e against a real app (needs Postgres + Redis up):
+  `pnpm --filter api test test/metrics.e2e.test.ts`
+- Spot-check the wire: `curl -s localhost:3001/metrics` and grep any metric
+  you just added or renamed.
+
+## 3. Cardinality
+
+Route label values are templated paths, never raw URLs. The unit test
+asserts the bound (< 30 values); also eyeball the live set for UUIDs or
+query strings that would explode cardinality:
+```
+curl -s localhost:3001/metrics | grep -o 'route="[^"]*"' | sort -u
+```
+
+## 4. Budgets board agrees with direct PromQL (05-obs-admin §5)
+
+- `pnpm --filter obs-admin test` pins board rendering + query wiring
+  (every budget id must have a query in `src/prom/budget-queries.ts` —
+  a missing one is a compile error, not a runtime surprise).
+- Live diff: for each id in `perf/budgets.json`, run its PromQL from
+  `budget-queries.ts` directly —
+  `curl -sG localhost:9090/api/v1/query --data-urlencode "query=<expr>"` —
+  compute pass/fail against the budget value, then compare with the board
+  at `http://localhost:5174`: the header "N of M passing" must match your
+  count. `web.*` rows are "n/a — needs bench run", not failures.
+
+## Report
+
+One line per check, PASS/FAIL, naming the offending metric, label value,
+or budget id — never just a count.

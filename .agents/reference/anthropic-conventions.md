@@ -46,5 +46,6 @@ local → org/managed. Keys: `permissions.allow/deny`, `env`, `hooks`, `model`,
 
 Root `AGENTS.md` is canonical (cross-agent); root `CLAUDE.md` is a thin
 `@AGENTS.md` import. **Every file here and `AGENTS.md` stays ≤ 100 lines.**
-Nothing under `.claude/` exists yet — add pieces only when they earn their
-place, and record them in `AGENTS.md` when they do.
+`.claude/` holds `settings.json`, `rules/`, and the `skills` symlink into
+`.agents/skills/` (perf-verify, obs-verify, stress-test). Add pieces only
+when they earn their place.
