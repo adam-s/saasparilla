@@ -37,11 +37,11 @@ rather than somewhere they invented at first sync.
 ## verifiers (at HEAD)
 
 - `pnpm check`: exit 0 — typecheck + lint + 229 api / 47 web / 121 core /
-  42 obs-admin tests + 66 scrubber / 8 pipeline / 10 connector pytest +
+  42 obs-admin tests + 66 scrubber / 9 pipeline / 13 connector pytest +
   ruff (check and format) on all three Python projects + web & obs-admin
   builds + metric-id grep + scripts:syntax.
-- `node scripts/elt-acceptance.mjs --mode analytics`: 12/12, exit 0.
-- `node scripts/elt-acceptance.mjs --mode public`: 10/10, exit 0.
+- `node scripts/elt-acceptance.mjs --mode analytics`: 18/18, exit 0.
+- `node scripts/elt-acceptance.mjs --mode public`: 13/13, exit 0.
 - `node scripts/pipeline-drills.mjs` (M6 regression): 31/31, exit 0.
 - `pnpm obs:acceptance` (M5 regression): 6/6, exit 0 — api=up, scrubber=up.
 
@@ -117,6 +117,77 @@ The GitHub-source half of T8.3 is deliberately not built (DECISIONS
 2026-08-13): a stub serving canned GitHub REST fixtures would exercise the
 same CDK machinery to tell a product story rather than teach a mechanism.
 
-## what the review round caught
+## what the fresh-context review caught (verdict: DO NOT FLIP)
 
-(filled in below by the M7 review pass, before the gate is flipped)
+A fresh-context Opus reviewer read the diff against the acceptance block,
+re-ran every verifier, and probed the live stack. It was RIGHT to refuse,
+and it refuted two claims this file previously made. All findings were
+reproduced independently before being fixed.
+
+BLOCKER 1 — **clause 3 was a subset check, not equality.** It iterated the
+mart and looked each day up in `/query`, so a day PRESENT in the API and
+MISSING from the mart was never visited. The reviewer proved it by
+stubbing the materialize step so clause 2's deleted partition was never
+restored: 2026-07-22 vanished from the mart and every clause-3 check still
+reported PASS. Fixed by comparing the day SETS in both directions; seen red
+(it names the missing day). This is the class worth remembering: a verifier
+that loops over ONE side of a comparison can only find disagreements, never
+absences.
+
+BLOCKER 2 — **clause 1 could not see a stale sync.** "No gaps below the
+watermark" is structurally blind ABOVE that watermark, so a sync that
+stopped a week ago scored a full green while the mart was built on week-old
+data. Two fixes: the clause now RUNS a sync (the block says "rows appear
+after ONE sync", so the clause has to be about a sync), and asserts the
+copy is FRESH — app-schema cursor minus warehouse cursor under 900 s. Seen
+red at 17,004 s behind with the sync stubbed out, while the old gap check
+still said PASS beside it.
+
+MAJOR 1 — **the connector declared a primary key its source cannot
+supply**, and it cost real rows. `groupBy: project` labels rows with the
+leaf directory name and exposes no id; 27 projects here are named "1". The
+stream keyed on (ts, project), so an `incremental_deduped_history`
+destination dropped **22 of 30 records** for 2026-07-14 — 53 of 168
+sessions. Verified against the live API before fixing. The stream is now
+daily TOTALS keyed on `ts` alone, refuses loudly if `/query` ever returns
+more than one row for a day, and per-project analysis is served by
+`analytics.raw_sessions`, which carries real project ids from the Postgres
+source. Image 0.2.0, re-registered, re-synced: 26 rows / 26 distinct days,
+no collisions.
+
+MAJOR 2 — **the mart's partition window was resolved by the ambient session
+timezone** while its day label was pinned to UTC. Reproduced: under
+`PGTZ=America/New_York` one partition selected 61 rows spanning two UTC
+days, wrote 5 of them into a neighbouring partition whose DELETE never ran,
+and under-reported the day by 12 sessions. Correct at HEAD only because the
+container happens to default to UTC — correctness by ambient config is not
+correctness. Both windows are explicitly UTC now, pinned by a test that
+materializes the same partition under three session timezones. Seen red.
+
+MINORS, all fixed: `mart_tool_stats` had never been compared to `/query` at
+all (now 96 rows, exact); the idempotency hash omitted three columns and so
+could not see non-determinism in them; the busiest week was chosen from the
+app schema even in analytics mode; an analytics run could not prove it had
+actually read `analytics.raw_*` (it now asserts the resolved table); the
+mart's split token sums diverge from the API's summed expression once a
+column is nullable, which Airbyte's copy makes them (now coalesced per
+row); find-or-create read one page and would create duplicates past 100
+items; a dead function carried a docstring claiming a caller it did not
+have; the module docstring claimed EVERY aggregate matched the catalog when
+three columns have no counterpart; `AIRBYTE_WORKSPACE_ID` was undocumented
+and its absence silently emptied the Airbyte half of the asset graph; and
+`pipeline/README.md` was untouched scaffolder boilerplate.
+
+One more defect surfaced from fixing the others: the B2 red-check deleted
+warehouse rows BELOW the cursor, and an incremental sync will never re-read
+those — the state sits past them. Repair is a `clear` job followed by a
+sync (70,299 rows re-read). Recorded in DECISIONS, because the same trap
+waits for anyone who experiments on `analytics.raw_*`.
+
+## final runs at HEAD (after the review fixes)
+
+- `pnpm check`: exit 0.
+- `node scripts/elt-acceptance.mjs --mode analytics`: 18/18.
+- `node scripts/elt-acceptance.mjs --mode public`: 13/13.
+- `node scripts/pipeline-drills.mjs` (M6): 31/31.
+- `pnpm obs:acceptance` (M5): 6/6.
