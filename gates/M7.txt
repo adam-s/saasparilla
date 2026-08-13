@@ -27,8 +27,9 @@ T8.3 custom connector — `connectors/source-saasparilla`, a real
 `airbyte-cdk` source over our OWN `/query` API. No PAT, no third-party rate
 limit. Built, imported into the cluster's containerd, registered as a
 custom source definition, and RUN BY THE PLATFORM: check succeeded inside
-the cluster and a sync landed 65 rows in `analytics.raw_daily_usage`
-(2026-07-19..2026-08-13).
+the cluster and a sync landed `analytics.raw_daily_usage` — 26 rows over 26
+distinct days (2026-07-19..2026-08-13) at image 0.2.0, after the review
+found the first version's key collapsing rows (below).
 
 Migration 0005 declares the `analytics` schema and both mart tables in
 version control, so the ELT tools land somewhere that was declared for them
@@ -54,8 +55,11 @@ rather than somewhere they invented at first sync.
    37-row "deficit" that was this session's own transcripts being ingested.
    What a cursor-based incremental sync actually guarantees is **no gaps
    below its own high-water mark**, and that is what is asserted: every
-   source row at or under the copy's max cursor is present (1912/1912
-   sessions, 68,179/68,179 tool calls).
+   source row at or under the copy's max cursor is present (1914/1914
+   sessions, 68,363/68,363 tool calls at the final run).
+   That gap check is blind ABOVE the watermark, so the clause also RUNS a
+   sync and asserts the copy is FRESH (under 900 s behind the app schema) —
+   see BLOCKER 2 below for why both halves are needed.
    Incremental proven separately: a second sync moved 2 rows, not 70,092,
    and produced no duplicates.
 2. **"a 7-partition mart backfill is idempotent (re-run → identical rows)"**
@@ -68,7 +72,9 @@ rather than somewhere they invented at first sync.
 3. **"mart-backed numbers equal query-time numbers on fixtures"** — the
    mart is compared against the RUNNING API's `/query` on real data: seven
    daily totals match, and one project's series matches when filtered by
-   `project.id`. Two preconditions come first, because both bit:
+   `project.id`; `mart_tool_stats` is compared too (96 rows against
+   `tools.calls`), and the day SETS are compared both ways so an absent
+   partition cannot pass. Two preconditions come first, because both bit:
    * the API must report `annotations.timezone: UTC`. The mart's day is a
      UTC calendar day; the API buckets in the server's timezone. Comparing
      a UTC mart to America/New_York buckets compares different windows and
@@ -85,8 +91,11 @@ rather than somewhere they invented at first sync.
    the destination adds, so the SQL is proven to ignore extra columns
    rather than never to have met them) and asserts the marts are
    byte-identical in both modes. And `elt-acceptance.mjs --mode public|
-   analytics` runs the whole acceptance either way — public skips the two
-   sync clauses by design, which is why it reports 10 and analytics 12.
+   analytics` runs the whole acceptance either way — public skips the sync
+   clauses by design, which is why it reports 13 and analytics 18. The run
+   also asserts WHICH mode it ran in: because the warehouse copy is
+   faithful, an analytics run whose env var failed to propagate would report
+   an identical green result while having read the app schema.
 
 ## seen red (a check counts only once it has failed)
 
@@ -94,8 +103,16 @@ rather than somewhere they invented at first sync.
   tests fail, including the either-mode equality.
 - Mart-vs-query equality: `sum(output_tokens) - 1` in the mart SQL → both
   equality checks fail with exact numbers (mart 4371352 vs api 4371356).
-- Connector `check`: covered by tests that force the two failure paths —
-  API unreachable, and a metric this connector reads no longer published.
+- Connector `check`: tests force both failure paths — API unreachable, and
+  a metric this connector reads no longer published.
+- Clause 3's day-set equality: a partition deleted with materialize stubbed
+  → FAIL naming 2026-07-22, where the old subset check said PASS.
+- Clause 1's freshness: warehouse rows deleted with the sync stubbed →
+  FAIL at 17,004 s behind, while the gap check beside it still said PASS.
+- The mart's UTC window: reverted to the bare-date comparison → the
+  three-timezone test fails.
+- The connector's key: a 3-row day → the stream raises rather than emitting
+  records a dedup destination would collapse.
 
 ## what the connector demonstrates (T8.3, the Span-shaped half)
 
@@ -110,8 +127,11 @@ Span maintains live forks of `airbyte`, `airbyte-python-cdk` and
 - re-reads its cursor day INCLUSIVELY (a day is not final until it is over)
   and does NOT advance the cursor on an empty day, because advancing there
   would permanently skip a day whose data had merely not been ingested yet;
-- documents in its JSON schema that `project` is a display LABEL and not a
-  key, so a downstream join cannot quietly hit the name collision.
+- keys on `ts` alone and emits daily TOTALS, because /query exposes no
+  project id and its labels collide — a connector must not declare a key
+  its source cannot supply (the review found the earlier version losing 22
+  of 30 records to dedup); per-project analysis is served by
+  `analytics.raw_sessions`, which carries real ids.
 
 The GitHub-source half of T8.3 is deliberately not built (DECISIONS
 2026-08-13): a stub serving canned GitHub REST fixtures would exercise the
