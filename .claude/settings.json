@@ -1,5 +1,5 @@
 {
-  "$comment": "Deny-by-config guardrails for the autonomous build (runbook \u00a7Harness). Guardrails against accident, not a security boundary. 2026-08-13, maintainer's call: the repo now has a PRIVATE GitHub origin, so push and remote are allowed and `gh` may create PRs. What stays denied is what cannot be undone \u2014 force-push and history rewrites. Pushing to `main` is NOT blocked here, because a prefix pattern cannot express it; it is blocked SERVER-side by branch protection, which is the enforcement that actually holds. Writes to ~/.claude stay denied: installing our own HTTP hook mid-build would poison the build (runbook Forbidden). TEMPORARY 2026-08-13: the git filter-branch denial is lifted for one operation \u2014 scrubbing a real project name from an unpushed blob before the first push, at the maintainer's direction. Restored in the very next commit.",
+  "$comment": "Deny-by-config guardrails for the autonomous build (runbook \u00a7Harness). Guardrails against accident, not a security boundary. 2026-08-13, maintainer's call: the repo now has a PRIVATE GitHub origin, so push and remote are allowed and `gh` may create PRs. What stays denied is what cannot be undone \u2014 force-push and history rewrites. Pushing to `main` is NOT blocked here, because a prefix pattern cannot express it; it is blocked SERVER-side by branch protection, which is the enforcement that actually holds. Writes to ~/.claude stay denied: installing our own HTTP hook mid-build would poison the build (runbook Forbidden). One scrub was performed on 2026-08-13 before the first push, at the maintainer's direction, and the denial restored immediately after (BUILDLOG).",
   "permissions": {
     "deny": [
       "Bash(git push --force:*)",
@@ -11,6 +11,7 @@
       "Bash(git switch:*)",
       "Bash(git clean:*)",
       "Bash(git rebase:*)",
+      "Bash(git filter-branch:*)",
       "Bash(gh repo delete:*)",
       "Write(~/.claude/**)",
       "Edit(~/.claude/**)"
