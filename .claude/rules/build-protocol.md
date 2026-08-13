@@ -3,10 +3,9 @@
 ## Current milestone
 
 **M6 BUILT, GATE NOT FLIPPED** (2026-08-13): T7.1–T7.4 + the catalog flip
-are committed with evidence in gates/M6.txt; the adversarial review round
-is the only step left. **M7 next**: Airbyte + Dagster ELT (T8.1–T8.3).
-Update this pointer at every transition; it is the resume anchor after
-compaction.
+committed, evidence in gates/M6.txt; only the review round is left. **M7
+next**: Airbyte + Dagster ELT. Update this pointer at every transition —
+it is the resume anchor after compaction.
 
 ## Session ritual (after every resume/compaction, before new work)
 
@@ -44,8 +43,8 @@ compaction.
 - ONE scratch file: `temp/SCRATCH.md`, hard cap 100 lines — at the cap,
   delete before adding. Durable knowledge → DECISIONS.md, BUILDLOG.md, or
   code. No out-of-repo memory (AGENTS.md hard rule: never MEMORY.md).
-- Subagents: always `model: opus`, one narrow task each; have them report
-  what they looked at, not only what they found.
+- Subagents: `model: opus`, one narrow task each, reporting what they
+  looked at and not only what they found.
 
 ## Forbidden (full list in docs/product/07-agent-runbook.md)
 
@@ -53,42 +52,41 @@ compaction.
   plan-billed is the sanctioned LLM path, ≤10 live calls in M8).
 - `node tools/install-hooks.ts --write` against the LIVE
   `~/.claude/settings.json` — temp copies only (a live hook poisons builds).
-- Committing anything derived from real transcripts (privacy grep).
-- Editing docs/product/* except DECISIONS.md.
+- Committing anything derived from real transcripts (privacy grep);
+  editing docs/product/* except DECISIONS.md.
 
-## Efficiency rules (M3–M5 retros — the loops that cost real time)
+## Efficiency rules (M3–M6 retros — the loops that cost real time)
 
 - Test isolation is step zero: fresh DB + own flushed Redis logical db
   BEFORE the first e2e (~15 rounds in M3). Fixture rows live in the seed;
   mid-test inserts clean up in `finally`, never after an assertion.
 - A check saying "every X" ENUMERATES X from the source of truth — hand
-  lists missed members in M3, M4, and twice in M5 (a "nothing overflows"
-  check scanning one element class; a test scoped to exports that passed).
+  lists missed members in M3, M4, and twice in M5.
 - An invariant fix greps every CONSUMER of the identifier first —
   api.error_rate_5xx had three; one-per-round cost two extra reviews (M5).
-- Live smoke: the port must serve a HEAD build (M3, M4); after a load
-  test, restart before probing error paths. A hung port is often a stopped
-  Docker daemon — `docker info` first; servers via run_in_background.
+- Live smoke: the port serves a HEAD build against a MIGRATED db (M3, M4;
+  M6's dev API ran unmigrated and every relay job failed — tests migrate
+  their own db, so only the real stack shows it); restart after a load test
+  before probing error paths; a hung port is often a stopped Docker daemon
+  (`docker info` first); servers via run_in_background.
 - A probe counts only after ONE sampled response is verified 2xx and the
-  handler/cache is read: the cold bench timed the cache in M3 AND M5; a
-  132k-request lag probe was 100% validation errors and measured nothing.
-- Exit codes die in pipes — use `${PIPESTATUS[0]}` or redirect to a file;
-  a 22/23 FAIL printed "exit: 0" through `| tee | tail` (M5).
-- Hand-parsed connection URLs drop parts silently; unit-test every part
-  (BullMQ kept host+port, lost the logical db — M5).
-- Verifiers mirror the app's semantics; core's are imported, never
-  re-derived — ui-spec's UTC window vs the web's local dates faked a
-  product bug (M5); the web's re-derived leaf-only blanked interiors (M4).
-- Scratch verifiers import the module or read the rendered page — never
-  regex-parse source: two false alarms (quote style, concatenation) in M5.
-- Prefer Edit/Write over shell/python rewrites: external edits re-inject
-  whole files into context (pure token cost).
-- Derive expectations from fixtures in code — hand-computing was wrong twice.
+  handler/cache is read: the cold bench timed the cache in M3 AND M5.
+- Exit codes die in pipes — `${PIPESTATUS[0]}` or redirect to a file (a
+  22/23 FAIL printed "exit: 0" through `| tee | tail`, M5); hand-parsed
+  connection URLs drop parts silently, so unit-test every part (BullMQ kept
+  host+port, lost the logical db — M5).
+- Verifiers mirror the app's semantics: import the module or read the
+  rendered page, never re-derive and never regex-parse source — ui-spec's
+  UTC window faked a product bug and the web's re-derived leaf-only blanked
+  interiors (M4/M5), and source-parsing raised two false alarms (M5).
+- Prefer Edit/Write over shell/python rewrites (external edits re-inject
+  whole files: pure token cost); derive expectations from fixtures in code
+  — hand-computing was wrong twice.
 - A new check counts only once you have SEEN it red — break the thing or
   revert the fix and watch it fail (vacuous passes in M4 and M5).
-- Never loosen an assertion in the commit that changes what it asserts.
-- Anything rewritten during review gets a test pinning its semantics in
-  the same commit — applied unevenly in M5 until a reviewer caught it.
+- Never loosen an assertion in the commit that changes what it asserts;
+  anything rewritten during review gets a test pinning its semantics in
+  that same commit (applied unevenly in M5 until a reviewer caught it).
 - Quoted spec copy is pasted and asserted verbatim, never paraphrased.
 - Layout truth lives in the real browser (jsdom has none): UI work follows
   docs/ui.md §Rendered-page invariants — geometry measured, positive
