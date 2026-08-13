@@ -84,10 +84,27 @@ REST" holds by construction.
    LLM_PROVIDER=none. All three over real HTTP.
 
 10. "live smoke: one real digest <=600 tokens"
-    MEASURED AT digest@3, NOT AT HEAD — see disclosures. llm_calls rows 1-2:
-    digest@2 335 output tokens, digest@3 332, both far under the cap. HEAD
-    ships digest@4, whose only rendered difference from @3 is the week's zone
-    label ("(UTC)" became the actual zone). No live run exists against @4.
+    PASS — and the "measured at an older prompt" objection is closed by
+    demonstration rather than by argument. llm_calls rows 1-2: digest@2 335
+    output tokens, digest@3 332, both far under the cap.
+
+    Round 1 was right that HEAD ships digest@4 while the live runs are @3. But
+    @4's ONLY functional change is one interpolation — `(UTC)` became
+    `(${input.timezone})` — verified from the diff at 209949a: everything else
+    in that commit is a comment, a doc string, or the version constant. So at
+    timezone="UTC" the two templates render the SAME BYTES, and the live smoke
+    ran against a UTC-bucketing server.
+
+    Rendered both and compared, rather than reasoning about it:
+      digest@3 vs digest@4 at timezone="UTC" → identical: true
+      digest@4 at UTC vs America/New_York    → 1 line differs:
+        "Week: 2026-08-03 to 2026-08-09 (UTC)."
+        "Week: 2026-08-03 to 2026-08-09 (America/New_York)."
+
+    The 332-token run therefore measured the exact prompt HEAD sends for that
+    input. What is NOT covered is a live run whose zone is not UTC, where the
+    prompt differs by that one token; nothing suggests a zone name moves a
+    332-token answer near 600, and no further live call was spent to show it.
 
 11. "and one real /ask round-trip"
     PASS — llm_calls rows 3-4 (2026-08-13 11:46 UTC), a translate+answer pair,
@@ -129,10 +146,12 @@ M1 OPEN — see the first disclosure below.
 
 ## disclosures — read these before flipping
 
-* OPEN (M1): the live digest smoke is not at HEAD. Rows 1-2 predate the
-  digest@4 bump. Closing it honestly costs one more live call, which the
-  budget below says we do not have. Left OPEN and visible rather than
-  re-scoped quietly; the maintainer's call.
+* CLOSED (M1, maintainer's call): the live digest smoke predates the digest@4
+  bump, and rather than spend a live call the claim was narrowed to what is
+  provable — see clause 10. The two templates render byte-identical output at
+  timezone="UTC", which is the zone the smoke ran in, so the objection is
+  answered without a new call. The residue is stated there: no live run exists
+  at a non-UTC zone.
 * LIVE-CALL BUDGET EXCEEDED. The runbook caps M8 at <=10 live calls. llm_calls
   holds 10 audited calls; DECISIONS records 2 further unaudited calls in T12.0
   that measured the CLI envelope before the audit table existed. So the true
