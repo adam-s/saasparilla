@@ -5,6 +5,7 @@ import { Processor, WorkerHost } from "@nestjs/bullmq";
 import { Queue } from "bullmq";
 import type { Pool } from "pg";
 import { PG_POOL } from "../db.ts";
+import { redisConnectionOptions } from "../redis.ts";
 import { EventsController } from "./events.controller.ts";
 import { EventsService } from "./events.service.ts";
 import { ImporterService } from "./importer.service.ts";
@@ -98,16 +99,9 @@ export class IngestScheduler implements OnModuleInit {
     BullModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => {
-        const url = new URL(config.getOrThrow<string>("REDIS_URL"));
-        return {
-          connection: {
-            host: url.hostname,
-            port: Number(url.port === "" ? 6379 : url.port),
-            maxRetriesPerRequest: null,
-          },
-        };
-      },
+      useFactory: (config: ConfigService) => ({
+        connection: redisConnectionOptions(config.getOrThrow<string>("REDIS_URL")),
+      }),
     }),
     BullModule.registerQueue({ name: INGEST_QUEUE }),
   ],

@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "pnpm@10.34.5",
   "scripts": {
-    "check": "pnpm -r typecheck && pnpm -r lint && pnpm -r test && pnpm --filter web build && pnpm metric-ids",
+    "check": "pnpm -r typecheck && pnpm -r lint && pnpm -r test && pnpm --filter web build && pnpm --filter obs-admin build && pnpm metric-ids",
     "metric-ids": "node scripts/metric-id-grep.mjs",
     "dev": "pnpm --parallel --filter ./apps/* dev",
     "migrate": "pnpm --filter api migrate",

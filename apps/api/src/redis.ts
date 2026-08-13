@@ -7,6 +7,30 @@ import Redis from "ioredis";
 
 export const REDIS = "REDIS";
 
+/**
+ * BullMQ takes connection OPTIONS, not a URL, so the URL has to be taken apart
+ * by hand — and the piece everyone forgets is the logical database in the
+ * path. Without it every queue lands in db 0 no matter what REDIS_URL says,
+ * which is how a test run's ingest sweeps ended up in the dev queue and left
+ * four failed jobs there for the dashboard to find.
+ */
+export function redisConnectionOptions(url: string): {
+  host: string;
+  port: number;
+  db: number;
+  maxRetriesPerRequest: null;
+} {
+  const parsed = new URL(url);
+  const path = parsed.pathname.replace(/^\//, "");
+  const db = Number(path);
+  return {
+    host: parsed.hostname,
+    port: Number(parsed.port === "" ? 6379 : parsed.port),
+    db: path === "" || Number.isNaN(db) ? 0 : db,
+    maxRetriesPerRequest: null, // BullMQ requires this
+  };
+}
+
 @Global()
 @Module({
   providers: [
