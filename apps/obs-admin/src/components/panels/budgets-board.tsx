@@ -90,6 +90,11 @@ export function BudgetsBoard() {
 
   const measurable = rows.filter((row) => row.verdict === "pass" || row.verdict === "fail")
   const passing = measurable.filter((row) => row.verdict === "pass").length
+  // Only rows that SHOULD have a number and don't — offline and pending
+  // budgets are accounted for elsewhere and are not a gap in coverage.
+  const unmeasured = rows.filter(
+    (row) => row.verdict === "nodata" && budgetQuery(row.id)?.kind === "promql",
+  ).length
 
   return (
     <Card data-slot="budgets-board">
@@ -99,6 +104,11 @@ export function BudgetsBoard() {
           {budgets.isSuccess ? (
             <span className="text-muted-foreground font-mono text-sm" data-slot="budget-summary">
               {passing} of {measurable.length} passing
+              {/* A budget that returns nothing is UNMEASURED, not fine. It
+                  leaves the denominator above, so without this the header
+                  reads "5 of 5 passing" on a quiet window while three
+                  budgets are being checked by nobody. */}
+              {unmeasured > 0 ? ` · ${unmeasured} unmeasured` : ""}
             </span>
           ) : null}
         </CardTitle>

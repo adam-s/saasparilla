@@ -596,6 +596,31 @@ async function run() {
         geometry.navOnScreen.every((n) => n.top >= 0 && n.bottom <= 900),
       geometry.navOnScreen.map((n) => `${n.text}@${n.top}`).join(" ")
     );
+
+    // Collapsed icon rail, still with the tree expanded underneath. The tree
+    // leaked into the 66 px rail here — stray guide lines, orphan chevrons,
+    // rows running past the edge — and no check above runs in this state.
+    await page.locator('[data-sidebar="trigger"], [data-slot="sidebar-trigger"]').first().click();
+    await page.waitForTimeout(600);
+    const collapsed = await page.evaluate(() => {
+      const rail = document.querySelector('[data-slot="sidebar-container"]');
+      const width = rail?.getBoundingClientRect().width ?? 0;
+      const shown = [...document.querySelectorAll('[data-slot="sidebar"] [data-sidebar="menu-button"]')]
+        .filter((row) => row.getBoundingClientRect().width > 0);
+      return {
+        width,
+        overflowing: shown.filter((row) => {
+          const b = row.getBoundingClientRect();
+          return b.x + b.width > width + 1;
+        }).length,
+      };
+    });
+    record(
+      `nothing spills out of the collapsed icon rail (${Math.round(collapsed.width)} px)`,
+      // The width guard keeps this from passing while the rail is still open.
+      collapsed.width > 0 && collapsed.width < 120 && collapsed.overflowing === 0,
+      `${collapsed.overflowing} rows past the edge`
+    );
     await page.close();
   }
 

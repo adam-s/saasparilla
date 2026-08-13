@@ -50,8 +50,8 @@ export const TILES: TileSpec[] = [
     // said 0% PASS, because only the row subtracted /ask's documented 503.
     query: errorRate5xx("5m"),
     unit: "ratio",
-    warn: 0,
-    breach: 0,
+    warn: warnFor("api.error_rate_5xx", "ratio"),
+    breach: breachFor("api.error_rate_5xx", "ratio"),
     budget: "api.error_rate_5xx",
     help: "429s are correct behaviour under load; 5xx never is. /ask's 503 LLM_UNAVAILABLE is excluded until M8 configures a provider.",
   },
@@ -61,10 +61,16 @@ export const TILES: TileSpec[] = [
     query:
       "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))",
     unit: "seconds",
-    warn: warnFor("api.query.cold.p95_ms", "seconds"),
-    breach: breachFor("api.query.cold.p95_ms", "seconds"),
-    budget: "api.query.cold.p95_ms",
-    help: "Across every route — the per-route view is the chart below.",
+    // STATIC thresholds, and no `budget` — 05 §1 says "from budgets where one
+    // exists, else static", and none exists for a blended all-route p95. It
+    // used to borrow api.query.cold.p95_ms, which measures something else
+    // entirely: 0.96 ms here against 9.87 ms on the budget row, same id, same
+    // page. The blend is dominated by whichever route is busiest, so a cold
+    // /query regression to 150 ms would fail the budget row while this tile
+    // stayed green.
+    warn: 0.05,
+    breach: 0.5,
+    help: "Across every route, so it is a blend — the per-route view is the chart below, and the /query budgets are on the Budgets board.",
   },
   {
     id: "ingest_lag",

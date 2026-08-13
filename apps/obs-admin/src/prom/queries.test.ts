@@ -111,6 +111,29 @@ describe("the obs-admin PromQL", () => {
         expect(expr, where).toMatch(/(_over_time\(|\b(rate|increase|irate)\()/)
   })
 
+  it("a tile that names a budget measures that budget's own series", () => {
+    // Review 4: the p95 tile borrowed api.query.cold.p95_ms's thresholds while
+    // measuring a blended all-route histogram — 0.96 ms on the tile against
+    // 9.87 ms on the budget row, same id, same page. A tile may carry a
+    // budget's status ring only if it queries what the budget queries.
+    const metricsIn = (expr: string): Set<string> =>
+      new Set(
+        [...expr.matchAll(/\b([a-z_][a-z0-9_]{4,})\b(?!\s*\()/gi)]
+          .map((m) => m[1]!.replace(/_(bucket|sum|count)$/, ""))
+          .filter((n) => !["le", "route", "outcome", "status"].includes(n)),
+      )
+    for (const tile of TILES) {
+      if (tile.budget === undefined) continue
+      const budgetExpr = promqlOf(tile.budget)
+      if (budgetExpr === null) continue
+      const shared = [...metricsIn(tile.query)].filter((m) => metricsIn(budgetExpr).has(m))
+      expect(
+        shared.length,
+        `tile ${tile.id} carries budget ${tile.budget} but shares no metric with it`,
+      ).toBeGreaterThan(0)
+    }
+  })
+
   it("no budget rate-window is a hardcoded literal — the picker must mean something", () => {
     // Review 3: three budgets hardcoded [5m], so ten minutes after traffic
     // stopped they read "no data" and silently left the board's "N of M

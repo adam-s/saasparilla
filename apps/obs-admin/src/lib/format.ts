@@ -17,8 +17,14 @@ export function formatValue(value: number | null, unit: Unit): string {
   switch (unit) {
     case "rps":
       return `${round(value, value < 10 ? 2 : 0)}/s`
-    case "ratio":
+    case "ratio": {
+      // A nonzero ratio must never round to a flat "0%": the budgets board
+      // showed "target 0% · current 0% · FAIL" on an error rate of 4e-7,
+      // a row that contradicts itself on screen. Below what 3 decimals can
+      // show, say so rather than rounding the failure away.
+      if (value !== 0 && Math.abs(value) * 100 < 0.001) return value > 0 ? "<0.001%" : ">-0.001%"
       return `${round(value * 100, value < 0.01 ? 3 : 1)}%`
+    }
     case "seconds":
       return value < 1 ? `${round(value * 1000, 1)} ms` : `${round(value, 2)} s`
     case "ms":

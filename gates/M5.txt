@@ -33,10 +33,10 @@ Every command each skill names was run green before commit.
 
 ## verifiers (at HEAD)
 
-- `pnpm check`: typecheck + lint + 168 api / 47 web / 121 core / 34
+- `pnpm check`: typecheck + lint + 168 api / 47 web / 121 core / 37
   obs-admin tests + web & obs-admin builds + metric-id grep + a new
   `scripts:syntax` gate. Exit 0.
-- `pnpm ui-spec` (production preview + live API): 43/43, exit 0.
+- `pnpm ui-spec` (production preview + live API): 48/48, exit 0.
 - `pnpm obs:acceptance`: 6/6, exit 0.
 - `node scripts/stress.mjs --scenario all --duration 8`: 32/32, exit 0
   across read-heavy, cold-heavy, ingest-heavy, mixed, rate-limit-storm.
@@ -48,7 +48,7 @@ Every command each skill names was run green before commit.
 1. **obs stack down ⇒ dashboard unaffected.** Now automated, as the spec
    says it should be: `scripts/obs-acceptance.mjs` stops the obs compose
    project, asserts Prometheus is gone and the API still serves /metrics,
-   runs ui-spec against the obs-less stack (43/43), restores the stack and
+   runs ui-spec against the obs-less stack (48/48), restores the stack and
    waits for every target to report up. 6/6, exit 0. It refuses to run if
    Prometheus is already down — a run that starts with it down proves
    nothing and would report a false PASS. Seen red: exit 1 with that
@@ -74,26 +74,34 @@ straight against :9090, then compared with the rendered board at :5174
 
   budget                             board      direct     verdict
   api.query.warm.p95_ms              0.48 ms    0.4750     PASS
-  api.query.cold.p95_ms              9.86 ms    9.86       PASS
-  api.events.p99_ms                  1.83 ms    1.83       PASS
+  api.query.cold.p95_ms              9.89 ms    9.894      PASS
+  api.events.p99_ms                  1.82 ms    1.817      PASS
   api.error_rate_5xx                 0%         0          PASS
-  node.eventloop_lag.p99_ms          52 ms      52         PASS
+  node.eventloop_lag.p99_ms          52 ms      51.87      PASS
   pg.pool.waiting.max                0          0          PASS
   queues.failed.max                  0          0          PASS
-  ingest.lag.max_s                   249.58 s   249.6      FAIL (logged)
-  web.dom_nodes.scale_50_to_5k       –          offline    n/a (ui-spec)
-  web.script_ms.overview_1k_sessions –          offline    n/a (ui-spec)
-  pipeline.event_to_pg.p95_s         –          pending    n/a (M6)
-  kafka.consumer_lag.max             –          pending    n/a (M6)
+  ingest.lag.max_s                   119.66 s   119.7      PASS
+  web.dom_nodes.scale_50_to_5k       -          offline    n/a (ui-spec)
+  web.script_ms.overview_1k_sessions -          offline    n/a (ui-spec)
+  pipeline.event_to_pg.p95_s         -          pending    n/a (M6)
+  kafka.consumer_lag.max             -          pending    n/a (M6)
 
-Board header: "7 of 8 passing" — matching the 7/8 measured directly. Read
-in the two states review 3 proved broken: with an /ask 503 live in the
-window (so the 0% is the carve-out working, not an absence of 503s) and
-with no /query traffic for over five minutes (so every budget still has a
-value rather than dropping out of the denominator). The Section-1 tiles
-were read in the same state: error rate 0% ok, agreeing with its row.
+Board header: "8 of 8 passing", 0 console errors, matching the 8/8
+measured directly. Read with an /ask 503 live in the window (so the 0% is
+the carve-out working, not an absence of 503s) and with no /query traffic
+for over five minutes (so every budget still has a value rather than
+dropping out of the denominator). The Section-1 tiles were read in the
+same state and agree with their rows.
 
-**The one FAIL, logged not weakened** (DECISIONS 2026-08-12): two real
+**ingest.lag.max_s now PASSES at 119.66 s** against its 120 s budget: the
+two excursions described below have aged out of the 1 h window. It failed
+for most of this milestone and the causes were real, so they stay
+documented here and in DECISIONS rather than being quietly dropped now
+that the number is green. On a longer window (6 h / 24 h) this row and
+`queues.failed.max` still carry historical build-session damage; the
+board is all-green at 15 m and 1 h.
+
+**Why it failed, logged not weakened** (DECISIONS 2026-08-12): two real
 causes, neither a metric artifact. Prometheus shows
 `ingest_scan_duration_seconds_count` flat at 0 from 00:51 to 01:01 UTC
 while `up{job="api"}` was 1 — a running, scraped API that swept zero
@@ -242,6 +250,46 @@ cache hits — 784 distinct windows over a 65k-request run produced 784 cold
 observations, because Redis holds every answer for 300 s. It now uses
 `fresh: true`, the same body field api-bench's cold scenario uses, which
 skips the cache read by construction on every request.
+
+## what the FOURTH review caught
+
+The fourth reviewer confirmed all three gate clauses at HEAD and blocked
+on the evidence artifact rather than the system: this file described a
+state three commits old. It also found five things three prior reviews
+had not, four of them fixed here:
+
+- **The sidebar fix regressed the collapsed icon rail.** Replacing
+  `SidebarMenuSub` with a plain `<ul>` dropped the
+  `group-data-[collapsible=icon]:hidden` the shadcn component carried, so
+  the tree kept rendering into a 66 px rail. Restored, and the top-level
+  project rows (which sit in no sub-list, and so leaked even before this
+  milestone) are hidden there too. ui-spec now asserts the collapsed
+  state — seen red at "2 rows past the edge".
+- **`INDENT_CAP` did not actually cap.** Past the cap each level still
+  added `pl-1`, so the code comment and the DECISIONS entry both claimed
+  something false. Only the 1 px guide line accumulates now; the deepest
+  row starts 95 px into the rail, down from 111.
+- **A row read "target 0% · current 0% · FAIL"** on an error rate of
+  4e-7, because a ratio under 0.001% rounded to a flat 0%. It renders
+  "<0.001%" now — a row must never contradict itself on screen.
+- **The p95 tile was the last one-id-two-meanings.** It measured a blended
+  all-route histogram (0.96 ms) while carrying `api.query.cold.p95_ms`'s
+  thresholds, whose own row measures 9.87 ms. It uses static thresholds
+  now, which is what 05 §1 prescribes when no budget fits, and a test
+  fails any tile that names a budget without sharing a metric with it
+  (seen red).
+- **"no data" still shrank the denominator** — review 3 removed the
+  trigger, not the mechanism. The header now appends "N unmeasured", so a
+  quiet window reads "5 of 5 passing · 3 unmeasured" instead of implying
+  full coverage.
+
+Not fixed, carried to M6: on 6 h and 24 h windows `api.error_rate_5xx`
+and `queues.failed.max` still show historical damage from this build
+session (two `unmatched`-route 500s around 20:09, four failed ingest
+jobs). They age out; they are noted here rather than logged as budget
+exceptions because the budgets and queries are right and the current
+process is clean.
+
 
 ## bugs this milestone's verifiers caught earlier
 

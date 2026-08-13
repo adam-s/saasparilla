@@ -10,10 +10,11 @@
 // INDENT IS CAPPED, and that is the whole design. Physical nesting compounds:
 // with one inset per level, real paths (6+ deep here) spent 198 px of a 256 px
 // rail on whitespace, rows collapsed to 24 px wide rendering NO text, and 57
-// count badges were clipped — one to 0 px. Past the cap a row keeps its guide
-// line but takes no further inset, so a label can never be squeezed out of
-// existence no matter how deep the tree goes. Exact depth was never legible
-// from indentation at that scale anyway; the tooltip carries the full path.
+// count badges were clipped — one to 0 px. Past the cap a level adds only its
+// 1 px guide line, so indent is bounded by roughly 3 × 17 px however deep the
+// tree goes and a label can never be squeezed out of existence. Exact depth
+// was never legible from indentation at that scale anyway; the guide lines and
+// the full-path tooltip carry it.
 import { ChevronRightIcon } from "lucide-react"
 import { Link } from "react-router"
 import type { ProjectNode } from "@/api/types"
@@ -111,8 +112,13 @@ function TreeNode({
         <CollapsibleContent>
           <ul
             className={cn(
-              "border-sidebar-border flex min-w-0 flex-col border-l",
-              depth < INDENT_CAP ? "ml-3 pl-1" : "pl-1",
+              // group-data-[collapsible=icon]:hidden is not decoration — it is
+              // what SidebarMenuSub carried and this replacement must too.
+              // Without it the whole tree kept rendering into a 66 px icon
+              // rail: stray guide lines, orphan chevrons, rows overflowing.
+              "border-sidebar-border flex min-w-0 flex-col border-l group-data-[collapsible=icon]:hidden",
+              // Past the cap only the 1 px guide line accumulates.
+              depth < INDENT_CAP ? "ml-3 pl-1" : "",
             )}
           >
             {target.children.map((child) => (
@@ -141,7 +147,10 @@ export function ProjectTree({
   range: RangeKey
 }) {
   return (
-    <SidebarMenu>
+    // Hidden in icon mode, the whole tree: a 66 px rail cannot show a path, a
+    // count, or a twisty, and top-level rows (which sit in no sub-list) spilled
+    // past its edge. The group label already hides; the rows must too.
+    <SidebarMenu className="group-data-[collapsible=icon]:hidden">
       {tree.map((node) => (
         <TreeNode key={node.id} node={node} activePath={activePath} range={range} depth={0} />
       ))}
