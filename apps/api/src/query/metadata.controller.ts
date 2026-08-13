@@ -11,7 +11,8 @@ import { CacheService } from "./cache.service.ts";
 import { METRIC_ROLES, catalog, type CatalogEntry } from "./metrics.catalog.ts";
 import { ProjectsService, type ProjectNode } from "./projects.service.ts";
 import { QueryService } from "./query.service.ts";
-import { resolveProvider, type ProviderName } from "../llm/provider.ts";
+import { LlmService } from "../llm/llm.service.ts";
+import type { ProviderName } from "../llm/provider.ts";
 
 const MODES: RollupMode[] = ["hierarchical", "leaf-only"];
 const PROJECT_PARAMS = new Set(["mode", "start", "end", "fresh"]);
@@ -24,6 +25,7 @@ export class MetadataController {
     private readonly projects: ProjectsService,
     private readonly queries: QueryService,
     private readonly cache: CacheService,
+    private readonly llm: LlmService,
   ) {}
 
   @Get("metrics")
@@ -88,8 +90,10 @@ export class MetadataController {
   @Get("features")
   @ApiOperation({ summary: "Feature flags — the web renders LLM panels only when llm is true" })
   features(): { llm: boolean; llmProvider: ProviderName } {
-    const provider = resolveProvider();
-    return { llm: provider !== "none", llmProvider: provider };
+    // Asked of the SERVICE, not re-resolved here: `llm` must mean "this
+    // process can actually reach a provider", and a second resolver could
+    // answer differently from the one the endpoints use.
+    return { llm: this.llm.available, llmProvider: this.llm.providerName };
   }
 
   @Get("ingest")

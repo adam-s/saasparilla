@@ -42,6 +42,27 @@ Precedence, higher wins: user `~/.claude/settings.json` → project → project
 local → org/managed. Keys: `permissions.allow/deny`, `env`, `hooks`, `model`,
 `effort`.
 
+## `claude -p --output-format json` (the M8 provider's transport)
+
+Measured 2026-08-13, not assumed. `claude -p <prompt> --model <m>
+--output-format json`, `execFile`, env-stripped of `ELECTRON_RUN_AS_NODE`.
+Envelope: `type subtype is_error api_error_status duration_ms duration_api_ms
+ttft_ms num_turns result stop_reason session_id total_cost_usd usage
+modelUsage permission_denials terminal_reason uuid`.
+
+- **`is_error` can be true on EXIT 0** — execFile does not throw; check the
+  field. `subtype` is `success` or an error kind.
+- `result` is always a STRING. `--json-schema '<schema>'` adds a parsed
+  `structured_output` object and makes `stop_reason` `tool_use`: structured
+  output IS forced tool-use, so no hand-rolled tool loop is needed.
+- Real token counts are `usage.input_tokens` / `usage.output_tokens`.
+- `modelUsage` is keyed by model id and holds MORE than the model you asked
+  for (haiku-4-5 appears beside sonnet-5 for internal steps).
+- `total_cost_usd` is dominated by the CLI's own ~36k-token cached system
+  prompt, not your prompt. Notional only — this path is plan-billed.
+- No `--temperature`, no `--max-tokens`. There is `--max-budget-usd`,
+  `--effort`, `--fallback-model`, `--system-prompt`.
+
 ## This repo
 
 Root `AGENTS.md` is canonical (cross-agent); root `CLAUDE.md` is a thin

@@ -1,12 +1,16 @@
-// The two LLM-backed endpoints. In M3 no provider is wired (see provider.ts),
-// so /ask answers 503 LLM_UNAVAILABLE. /digest/latest deliberately does NOT:
-// 03-api.md keeps digest history readable without a provider, and "none yet"
-// is `{ digest: null }`, never a 404 and never an error.
-import { Body, Controller, Get, Post, UseGuards } from "@nestjs/common";
+// The two LLM-backed endpoints (03-api.md).
+//
+// `/digest/latest` deliberately does NOT require a provider: the spec keeps
+// digest history readable without one, and "none yet" is `{ digest: null }` —
+// never a 404, never an error. `/ask` needs a live provider and says so with
+// 503 LLM_UNAVAILABLE rather than pretending.
+import { Body, Controller, Get, Inject, Post, UseGuards } from "@nestjs/common";
 import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import type { Pool } from "pg";
 import { ApiError } from "../common/errors.ts";
 import { RateLimit, RateLimitGuard } from "../common/rate-limit.guard.ts";
-import { resolveProvider } from "./provider.ts";
+import { PG_POOL } from "../db.ts";
+import { LlmService } from "./llm.service.ts";
 
 export interface Digest {
   weekStart: string;
@@ -21,13 +25,36 @@ const ALLOWED_ASK_FIELDS = new Set(["question"]);
 @UseGuards(RateLimitGuard)
 @Controller()
 export class LlmController {
+  constructor(
+    private readonly llm: LlmService,
+    @Inject(PG_POOL) private readonly pool: Pool,
+  ) {}
+
   @Get("digest/latest")
   @ApiOperation({ summary: "Most recent weekly digest, or null when none exists yet" })
   @ApiResponse({ status: 200, description: '{ "digest": Digest | null }' })
-  latestDigest(): { digest: Digest | null } {
-    // The digests table arrives with the M8 migration; until then zero rows is
-    // the honest answer, and it is exactly the contract's empty state.
-    return { digest: null };
+  async latestDigest(): Promise<{ digest: Digest | null }> {
+    const { rows } = await this.pool.query<{
+      week_start: Date;
+      body_md: string;
+      model: string;
+      generated_at: Date;
+    }>(
+      `select week_start, body_md, model, generated_at
+         from digests order by week_start desc limit 1`,
+    );
+    const row = rows[0];
+    if (row === undefined) return { digest: null };
+    return {
+      digest: {
+        // A UTC calendar day, formatted as one. toISOString() on a DATE column
+        // would shift it in any timezone west of UTC and report the Sunday.
+        weekStart: row.week_start.toISOString().slice(0, 10),
+        bodyMd: row.body_md,
+        model: row.model,
+        generatedAt: row.generated_at.toISOString(),
+      },
+    };
   }
 
   @Post("ask")
@@ -49,9 +76,12 @@ export class LlmController {
         field: "question",
       });
 
+    // T12.2 replaces this body with the two-call translate-then-answer flow.
+    // Validation above is already the contract's, so the shape of a bad
+    // request does not change when the feature lands.
     throw new ApiError(
       "LLM_UNAVAILABLE",
-      `No LLM provider is available (resolved '${resolveProvider()}'). Ask is disabled; every other endpoint works unchanged.`,
+      `No LLM provider is available (resolved '${this.llm.providerName}'). Ask is disabled; every other endpoint works unchanged.`,
     );
   }
 }

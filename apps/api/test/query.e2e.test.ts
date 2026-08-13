@@ -103,6 +103,10 @@ beforeAll(async () => {
       // the watermark is re-read after this; a slow box must not turn the
       // "a cache hit issues no Postgres query" assertion into a flake
       WATERMARK_TTL_MS: "60000",
+      // PINNED, not left to detection: this suite asserts the no-provider
+      // behaviour, and auto-detection makes that answer depend on whether the
+      // machine running the tests happens to have `claude` on PATH.
+      LLM_PROVIDER: "none",
     },
     seed,
   });

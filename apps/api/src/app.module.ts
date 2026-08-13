@@ -7,7 +7,7 @@ import { RateLimitModule } from "./common/rate-limit.guard.ts";
 import { DbModule } from "./db.ts";
 import { HealthController } from "./health.controller.ts";
 import { IngestModule } from "./ingest/ingest.module.ts";
-import { LlmController } from "./llm/llm.controller.ts";
+import { LlmModule } from "./llm/llm.module.ts";
 import { PerfController } from "./perf.controller.ts";
 import { QueryModule } from "./query/query.module.ts";
 import { RedisModule } from "./redis.ts";
@@ -25,7 +25,8 @@ import { SessionsModule } from "./sessions/sessions.module.ts";
     QueryModule,
     SessionsModule,
     MetricsModule,
+    LlmModule,
   ],
-  controllers: [HealthController, PerfController, LlmController],
+  controllers: [HealthController, PerfController],
 })
 export class AppModule {}

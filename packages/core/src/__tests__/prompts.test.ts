@@ -1,0 +1,144 @@
+// The prompt templates. Two things are worth testing about a prompt and the
+// rest is not: that the SCHEMA it enforces is built from the live catalog
+// (so a metric the server does not publish is unrepresentable), and that the
+// facts it states are the facts it was given (so the model is never asked to
+// do arithmetic we already did).
+import { describe, expect, it } from "vitest";
+import {
+  ASK_PROMPT_VERSION,
+  DIGEST_PROMPT_VERSION,
+  askAnswerPrompt,
+  askQueryPrompt,
+  askSchema,
+  digestPrompt,
+  type DigestInput,
+  type PromptMetric,
+} from "../prompts.ts";
+
+const CATALOG: PromptMetric[] = [
+  {
+    id: "sessions.count",
+    name: "Sessions",
+    unit: "count",
+    description: "Conversations started.",
+    groupBys: ["project", "model"],
+  },
+  {
+    id: "tools.calls",
+    name: "Tool calls",
+    unit: "count",
+    description: "Invocations.",
+    groupBys: ["project", "tool"],
+  },
+];
+
+const INPUT: DigestInput = {
+  weekStart: "2026-08-03",
+  weekEnd: "2026-08-09",
+  totals: { sessions: 40, tokens: 1_234_567, costUsd: 12.5, focusSeconds: 7200 },
+  projects: [
+    {
+      project: "saasparilla",
+      sessions: 30,
+      tokens: 1_000_000,
+      costUsd: 10,
+      focusSeconds: 5400,
+      shapes: { "explore-heavy": 12, "one-shot": 3 },
+      previous: { sessions: 20, tokens: 800_000, costUsd: 8 },
+    },
+  ],
+};
+
+describe("askSchema", () => {
+  it("builds the metric enum FROM the catalog, so an unpublished metric is unrepresentable", () => {
+    const schema = askSchema(CATALOG) as {
+      properties: { metrics: { items: { enum: string[] } }; groupBy: { enum: (string | null)[] } };
+    };
+    expect(schema.properties.metrics.items.enum).toEqual(["sessions.count", "tools.calls"]);
+    // groupBy is the UNION across metrics, deduped and sorted, plus null.
+    expect(schema.properties.groupBy.enum).toEqual(["model", "project", "tool", null]);
+  });
+
+  it("bounds what the model may ask for", () => {
+    const schema = askSchema(CATALOG) as {
+      additionalProperties: boolean;
+      properties: { metrics: { maxItems: number }; filters: { maxItems: number } };
+    };
+    // A model that requests every metric turns one question into a table scan.
+    expect(schema.properties.metrics.maxItems).toBe(4);
+    expect(schema.properties.filters.maxItems).toBe(3);
+    // No extra keys: `limit`/`cursor`/`fresh` are ours, never the model's.
+    expect(schema.additionalProperties).toBe(false);
+  });
+
+  it("names no metric of its own", () => {
+    // A hardcoded id here would be a second catalog to keep in sync — the M7
+    // lesson, one layer up.
+    const empty = askSchema([]) as { properties: { metrics: { items: { enum: string[] } } } };
+    expect(empty.properties.metrics.items.enum).toEqual([]);
+  });
+});
+
+describe("askQueryPrompt", () => {
+  it("lists every catalog metric with its unit and groupBys", () => {
+    const prompt = askQueryPrompt("how many sessions?", CATALOG, "2026-08-13");
+    for (const metric of CATALOG) expect(prompt).toContain(metric.id);
+    expect(prompt).toContain("[groupBy: project, tool]");
+    // The model cannot know the date; leaving it out is how "last 30 days"
+    // silently becomes the model's training cutoff.
+    expect(prompt).toContain("Today is 2026-08-13");
+  });
+});
+
+describe("digestPrompt", () => {
+  it("states the deltas rather than asking the model to compute them", () => {
+    const prompt = digestPrompt(INPUT);
+    // 1,000,000 vs 800,000 = +25%. Given, not derived: a model that miscounts
+    // a percentage discredits the whole digest.
+    expect(prompt).toContain("+25% vs prior week");
+  });
+
+  it("says a missing cost is unknown instead of printing zero", () => {
+    const prompt = digestPrompt({
+      ...INPUT,
+      totals: { ...INPUT.totals, costUsd: null },
+      projects: [{ ...INPUT.projects[0]!, costUsd: null, previous: null }],
+    });
+    expect(prompt).toContain("estimated cost: unknown");
+    expect(prompt).not.toContain("$0.00");
+    // No prior week is stated as such, never as a 0% change.
+    expect(prompt).toContain("no prior week");
+  });
+
+  it("handles an empty week without pretending it had activity", () => {
+    const prompt = digestPrompt({ ...INPUT, projects: [] });
+    expect(prompt).toContain("(no project activity this week)");
+  });
+
+  it("asks for exactly 5 bullets and nothing around them", () => {
+    const prompt = digestPrompt(INPUT);
+    expect(prompt).toContain("exactly 5 bullets");
+    expect(prompt).toContain("no heading");
+  });
+});
+
+describe("askAnswerPrompt", () => {
+  it("carries the rows and forbids inventing what is not in them", () => {
+    const prompt = askAnswerPrompt(
+      "how many?",
+      { metrics: ["sessions.count"], groupBy: null, timeDimension: { granularity: "day", start: "a", end: "b" }, filters: [] },
+      '[{"ts":"2026-08-01","sessions.count":3}]',
+    );
+    expect(prompt).toContain('"sessions.count":3');
+    expect(prompt).toContain("say exactly what is missing");
+  });
+});
+
+describe("prompt versions", () => {
+  it("are stated, so every audit row attributes an answer to a wording", () => {
+    // These are the values written to llm_calls.prompt_version. Changing a
+    // template without bumping one makes every historical row a lie.
+    expect(DIGEST_PROMPT_VERSION).toBe("digest@1");
+    expect(ASK_PROMPT_VERSION).toBe("ask@1");
+  });
+});

@@ -25,8 +25,9 @@ export const pgUrl = (database: string): string => BASE_PG.replace(/\/[^/]+$/, `
 /** A dedicated logical Redis DB: db 0 is the dev stack's, and sharing it let a
  * persisted BullMQ job scheduler and a previous run's cache entries reach the
  * assertions. Registry (keep current — a collision looks like flake): 0 dev ·
- * 11 pipeline-e2e · 12 shutdown-e2e · 13 metrics-e2e · 14 http-e2e ·
- * 15 query-e2e. */
+ * 9 llm-e2e · 10 pipeline-drills · 11 pipeline-e2e · 12 shutdown-e2e ·
+ * 13 metrics-e2e · 14 http-e2e · 15 query-e2e. Take the next free one DOWN
+ * from 15. */
 export const redisUrl = (index: number): string => `${BASE_REDIS.replace(/\/\d+$/, "")}/${index}`;
 
 export interface TestApp {
