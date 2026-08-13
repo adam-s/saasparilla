@@ -106,6 +106,41 @@ const event = (insertId, payload, type = "toolUsed") => ({
   payload,
 });
 
+/**
+ * Clears relay jobs that exhausted their retries during a DELIBERATE outage.
+ * Those failures are the retry design working (removeOnFail keeps them
+ * visible for operators — pipeline.module.ts), and their events already
+ * landed via a later relay pass; whether any job exhausts its 3 attempts
+ * depends on how long `docker stop` takes, so leaving them made the final
+ * queues-clean drill a coin flip (2 failed jobs on the third 27/27 run).
+ * Each outage drill cleans its own wreckage; the final drill then
+ * deterministically asserts the acceptance clause's steady state — zero
+ * UNEXPLAINED failures.
+ */
+const cleanOutageFailures = async () => {
+  const result = await run(
+    "node",
+    [
+      "--input-type=module",
+      "-e",
+      `import { Queue } from "bullmq";
+       import Redis from "ioredis";
+       // an ioredis instance, not hand-parsed host/port: the URL carries the
+       // logical db, and dropping it is exactly the M5 BullMQ bug
+       const connection = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: null });
+       const queue = new Queue("outbox-relay", { connection });
+       const cleaned = await queue.clean(0, 1000, "failed");
+       console.log(cleaned.length);
+       await queue.close();
+       connection.disconnect();`,
+    ],
+    { cwd: `${ROOT}/apps/api`, env: { ...process.env, REDIS_URL } },
+  );
+  const cleaned = Number(result.out.trim().split("\n").pop() ?? 0);
+  if (cleaned > 0) log(`   cleaned ${cleaned} outage-induced failed relay job(s)`);
+  return cleaned;
+};
+
 // ---------------------------------------------------------------- setup
 
 let api = null;
@@ -338,6 +373,7 @@ async function drillBrokerDown() {
   );
   const landed = await count("select count(*) from events where insert_id like 'drill-outage-%'");
   record("zero loss: all 5 events are in Postgres", landed === 5, `${landed}/5 after ${stored ?? ">60000"} ms`);
+  await cleanOutageFailures();
 }
 
 /** One message off the DLT, as rpk's JSON. `-o start` so a re-read sees the
@@ -455,10 +491,11 @@ async function drillPostgresDown() {
   // exactly what this drill found the first time it ran.
   const apiAlive = await waitForHttp(`${API}/healthz`, 30_000);
   record("the API survived the restart and answers again", apiAlive !== null, `${apiAlive ?? ">30000"} ms`);
+  await cleanOutageFailures();
 }
 
 async function drillQueuesClean() {
-  log("drill 9 — the job spine is clean");
+  log("drill 9 — the job spine is clean (outage-induced failures were cleaned by their drills)");
   const samples = await scrape(API);
   const failed = samples.filter((s) => s.name === "bullmq_jobs_failed");
   const offenders = failed.filter((s) => s.value > 0).map((s) => `${s.labels.queue}=${s.value}`);

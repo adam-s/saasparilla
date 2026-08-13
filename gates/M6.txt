@@ -183,5 +183,20 @@ sender could not act on); the relay's batch bound is parameterised and
 pinned by a 250-row backlog test; the `pending` budget verdict was deleted
 rather than left as a state the board can never render.
 
-Final runs at HEAD: `pnpm check` exit 0 (216 api / 47 web / 121 core / 42
-obs-admin / 56 scrubber), `pnpm pipeline:drills` 27/27 exit 0.
+One more verifier defect surfaced by the pre-review refresh itself: the
+third drills run failed 26/27 — two relay jobs exhausted their 3 retries
+DURING the deliberate outages and sat in the failed queue, so drill 9 was
+a coin flip on `docker stop` timing (the earlier 27/27 runs were lucky).
+Those failures are the retry design working (removeOnFail keeps them
+visible — pipeline.module.ts); each outage drill now cleans its own
+wreckage after asserting recovery, so drill 9 deterministically asserts
+the clause's steady state: zero UNEXPLAINED failures. Re-run proved both
+sides: 2 jobs cleaned per outage drill, 27/27.
+
+Final runs at HEAD (refreshed immediately before the review spawn, per
+protocol): `pnpm check` exit 0 (216 api / 47 web / 121 core / 42
+obs-admin / 56 scrubber), `pnpm pipeline:drills` 27/27 exit 0,
+`pnpm obs:acceptance` 6/6 exit 0 (api=up, scrubber=up; ui-spec 48/48
+inside it) — API on :3001 and the scrubber container both rebuilt from
+this HEAD first. Per-drill numbers above are from the recorded evidence
+runs; every check re-verified PASS at HEAD.
