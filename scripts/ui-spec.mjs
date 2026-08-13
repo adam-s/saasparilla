@@ -261,12 +261,11 @@ async function run() {
       }
     );
     await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded" });
-    await page
-      .locator('[data-slot="panel-error"]')
-      .first()
-      .waitFor({ timeout: 15_000 })
-      .catch(() => {});
-    const stuck = await page.locator('[data-slot="panel-skeleton"], [data-slot="skeleton"]').count();
+    // Settle first: healthy panels are allowed to still be fetching when the
+    // error panel appears — "loading forever" is a skeleton that outlives
+    // settle()'s 20s window, not one caught mid-flight.
+    const settled = await settle(page);
+    const stuck = settled ? 0 : await page.locator(SKELETONS).count();
     const alerts = await page.locator('[data-slot="panel-error"]').count();
     record(
       "a missing metric slot errors instead of loading forever",
@@ -410,8 +409,13 @@ async function run() {
   // Nothing exercised ?rollup= before, and the mode was returning zero rows for
   // every interior node — the sidebar said 138, the dashboard said "–".
   {
-    const today = new Date().toISOString().slice(0, 10);
-    const start = new Date(Date.now() - 29 * 86_400_000).toISOString().slice(0, 10);
+    // Local dates, matching the web's range.ts ("Dates are local"). UTC here
+    // drifted a day past local after 5pm PDT and compared different windows.
+    const fmt = (d) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const now = new Date();
+    const today = fmt(now);
+    const start = fmt(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29));
     const tree = await fetch(
       `${API}/metadata/projects?mode=leaf-only&start=${start}&end=${today}`
     ).then((r) => r.json());
