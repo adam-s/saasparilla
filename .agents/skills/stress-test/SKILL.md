@@ -13,10 +13,11 @@ snapshots and a findings report.
 ## Preconditions
 
 Same as perf-verify: docker up, HEAD build on :3001 started with
-`RATE_LIMIT_PER_MIN` raised — otherwise the run measures the limiter, not
-the API. The rate-limit-storm scenario still exercises the limiter via
-POST /ask's own fixed 10/min window. Confirm `curl -s localhost:3001/metrics`
-answers before running anything.
+`RATE_LIMIT_PER_MIN=10000000` — a full run is ~600k requests, and a raise
+that still trips mid-run measures the limiter, not the API (stress fails
+any non-storm scenario that saw a 429). The rate-limit-storm scenario
+still exercises the limiter via POST /ask's own fixed 10/min window.
+Confirm `curl -s localhost:3001/metrics` answers before running anything.
 
 ## Run
 

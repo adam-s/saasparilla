@@ -189,10 +189,15 @@ async function assertDedupUnderConcurrency(workers = 10) {
   );
   const accepted = responses.filter((r) => r.status === 202 && r.body.deduped === false).length;
   const deduped = responses.filter((r) => r.status === 202 && r.body.deduped === true).length;
+  // Name the stray statuses: "10 other" once hid that every probe was 429'd.
+  const strays = responses.filter((r) => r.status !== 202);
+  const byStatus = [...new Set(strays.map((r) => r.status))]
+    .map((s) => `${strays.filter((r) => r.status === s).length} × ${s === 0 ? "network error" : s}`)
+    .join(", ");
   record(
     `the same insertId from ${workers} workers is accepted exactly once`,
     accepted === 1 && deduped === workers - 1,
-    `${accepted} accepted, ${deduped} deduped, ${workers - accepted - deduped} other`
+    `${accepted} accepted, ${deduped} deduped, ${strays.length} other${strays.length ? ` (${byStatus})` : ""}`
   );
   return { accepted, deduped };
 }
@@ -254,6 +259,16 @@ for (const name of names) {
   };
 
   record(`${name}: the load actually ran`, requests > 0, `${requests} requests`);
+
+  // A throttled run measures the limiter, not the API (a 100k/min raise once
+  // let a full run pass 22/23 with 263k × 429 on /events). Outside the storm,
+  // a single 429 invalidates every number this scenario just produced.
+  if (storm !== true)
+    record(
+      `${name}: the limiter stayed out of the run`,
+      observed.rateLimited === 0,
+      `${observed.rateLimited} × 429 — restart the API with RATE_LIMIT_PER_MIN above the whole run's request count`
+    );
 
   // Budgets that apply to every scenario.
   const faults = observed.serverErrors - observed.askUnavailable;

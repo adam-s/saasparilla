@@ -99,3 +99,4 @@ Format: `- YYYY-MM-DD M<milestone>: <decision> — <one-line reason>.`
 - Live hook installation: run `node --experimental-strip-types tools/install-hooks.ts --write` in YOUR OWN session after reviewing the build — the builder never touches the live `~/.claude/settings.json` (runbook Forbidden). Until then the dashboard's freshness comes from the 30s transcript scan alone.
 - Phase 8 GitHub source, live flavor: needs a GitHub PAT (stub-backed run is in scope and will be built without it).
 - Phase 10 T10.4 EC2 leg + Phase 11 AWS legs: need a repo remote, PAT, and an AWS account; scripts/workflows will be committed with `if:` guards, not executed.
+- 2026-08-12 M5: stress.mjs fails any non-storm scenario whose rate_limited_total delta is > 0, and the dedup probe names stray statuses — a 100k/min raise let a full run pass 22/23 while 263k of its requests were 429s; the standard raise is now RATE_LIMIT_PER_MIN=10000000.

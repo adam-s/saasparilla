@@ -15,7 +15,9 @@ per side, compare medians.
 - Rebuild HEAD (core is CJS — api/web consume its dist):
   `pnpm --filter core build && pnpm --filter api build && pnpm --filter web build`
 - Kill stale listeners on 3001/4173, then start both in the background:
-  - API: `RATE_LIMIT_PER_MIN=100000 node dist/main.js` from `apps/api/`
+  - API: `RATE_LIMIT_PER_MIN=10000000 node dist/main.js` from `apps/api/`
+    (a full stress run is ~600k requests — 100k/min silently measured
+    the limiter once; stress now fails such a run)
   - Web: `pnpm --filter web preview --port 4173` (never the dev server)
 - Confirm the port serves a HEAD build: `curl -s localhost:3001/metrics`
   answers (stale-dist runs have burned two milestones).

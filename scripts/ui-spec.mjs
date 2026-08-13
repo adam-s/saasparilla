@@ -9,7 +9,7 @@
 // Run it against the PRODUCTION build, not the dev server: the script-time
 // budget is meaningless on unminified dev assets (measured 598 ms vs 120 ms).
 //   pnpm --filter web build && pnpm --filter web preview --port 4173
-//   RATE_LIMIT_PER_MIN=100000 node apps/api/dist/main.js
+//   RATE_LIMIT_PER_MIN=10000000 node apps/api/dist/main.js
 //   pnpm ui-spec
 //
 // Usage: node scripts/ui-spec.mjs [--web http://localhost:4173] [--api http://localhost:3001]
