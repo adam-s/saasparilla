@@ -292,6 +292,9 @@ async function queryApi(body) {
   return res.json();
 }
 
+/** The API returns cost as a JSON number; the mart stores numeric(14,6). */
+const fromApiCost = (value) => (value === undefined ? undefined : Number(value).toFixed(6));
+
 async function clauseMartEqualsQueryTime(days) {
   log("clause 3 — mart-backed numbers equal query-time numbers");
   const window = { granularity: "day", start: days[0], end: days[6] };
@@ -315,11 +318,24 @@ async function clauseMartEqualsQueryTime(days) {
 
   // Two comparisons, because they fail differently. Per-day totals catch a
   // wrong aggregate; a single project's series catches a wrong GROUP.
-  const totals = await queryApi({ metrics: ["sessions.count", "tokens.total"], timeDimension: window });
+  // EVERY mart column that has a catalog counterpart, not just two. cost,
+  // output tokens and cache-read tokens were never compared until round 4,
+  // and a docstring wrongly claimed the catalog had nothing to compare them
+  // to (it publishes tokens.output and tokens.cache_read as metrics).
+  const totals = await queryApi({
+    metrics: ["sessions.count", "tokens.total", "tokens.output", "tokens.cache_read", "cost.estimated"],
+    timeDimension: window,
+  });
   const byDay = new Map(
     (totals.rows ?? []).map((row) => [
       row.ts,
-      { sessions: Number(row["sessions.count"]), tokens: Number(row["tokens.total"]) },
+      {
+        sessions: Number(row["sessions.count"]),
+        tokens: Number(row["tokens.total"]),
+        output: Number(row["tokens.output"]),
+        cacheRead: Number(row["tokens.cache_read"]),
+        cost: Number(row["cost.estimated"]),
+      },
     ]),
   );
   record("the API returned daily rows to compare", byDay.size > 0, `${byDay.size} days`);
@@ -329,7 +345,8 @@ async function clauseMartEqualsQueryTime(days) {
       // group by the bare column, then build the string — `group by 1` over a
       // concatenation containing aggregates is a Postgres error, not a shape.
       "select day::text || ':' || sum(sessions)::text || ':' || " +
-        "sum(input_tokens + output_tokens)::text " +
+        "sum(input_tokens + output_tokens)::text || ':' || sum(output_tokens)::text || ':' || " +
+        "sum(cache_read_tokens)::text || ':' || round(sum(est_cost_usd), 6)::text " +
         `from analytics.mart_daily_usage where day between '${days[0]}'::date and '${days[6]}'::date ` +
         "group by day order by day",
     )
@@ -340,16 +357,23 @@ async function clauseMartEqualsQueryTime(days) {
 
   const mismatches = [];
   for (const line of martDaily) {
-    const [day, sessions, tokens] = line.split(":");
+    const [day, sessions, tokens, output, cacheRead, cost] = line.split(":");
     const api = byDay.get(day);
     if (api === undefined) {
       mismatches.push(`${day}: absent from /query`);
       continue;
     }
-    if (api.sessions !== Number(sessions))
-      mismatches.push(`${day}: sessions mart ${sessions} vs api ${api.sessions}`);
-    if (api.tokens !== Number(tokens))
-      mismatches.push(`${day}: tokens mart ${tokens} vs api ${api.tokens}`);
+    for (const [label, mart, fromApi] of [
+      ["sessions", Number(sessions), api.sessions],
+      ["tokens", Number(tokens), api.tokens],
+      ["output", Number(output), api.output],
+      ["cache_read", Number(cacheRead), api.cacheRead],
+      // Money: compared at the mart's own scale (numeric(14,6)), because a
+      // float round-trip through JSON would manufacture a mismatch.
+      ["cost", Number(Number(cost).toFixed(6)), Number(fromApiCost(api.cost))],
+    ]) {
+      if (mart !== fromApi) mismatches.push(`${day}: ${label} mart ${mart} vs api ${fromApi}`);
+    }
   }
   // EQUALITY, not containment. Iterating the mart and looking each day up in
   // /query is a subset check: a day present in /query and MISSING from the

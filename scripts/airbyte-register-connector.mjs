@@ -196,6 +196,11 @@ const existingConnection = await findByName("connections", CONNECTION_NAME);
 // connection found by name would still point at the OLD one — the script
 // would then report a successful sync of the previous image. Airbyte cannot
 // re-point a connection's source, so the honest move is to replace it.
+// Failure between the delete and the create leaves NO connection. That is
+// recoverable by re-running (the create branch is entered when none is
+// found), and it is the honest trade: Airbyte cannot re-point a connection's
+// source, so a bump has to replace it. Untested against a real bump — the
+// label guard above means simulating one requires editing the Dockerfile.
 if (existingConnection !== undefined && existingConnection.sourceId !== sourceId) {
   console.log("▸ connection points at a different source (version bump) — replacing it");
   await call(PUBLIC_API, `/connections/${existingConnection.connectionId}`, undefined, {

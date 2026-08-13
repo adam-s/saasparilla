@@ -21,7 +21,12 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 MIGRATIONS = REPO / "apps" / "api" / "migrations"
 ADMIN_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://saas:saas@localhost:5434/saasparilla")
-TEST_DB = "saasparilla_mart_test"
+# Per-process, NOT a fixed name: the session fixture drops the database
+# `with (force)`, which TERMINATES another run's sessions. Two concurrent
+# runs — a developer and CI, or two CI jobs on one Postgres — destroyed each
+# other non-deterministically (M7 review round 4 reproduced it: 23 errors,
+# `database "saasparilla_mart_test" does not exist`).
+TEST_DB = f"saasparilla_mart_test_{os.getpid()}"
 TEST_URL = ADMIN_URL.rsplit("/", 1)[0] + f"/{TEST_DB}"
 
 

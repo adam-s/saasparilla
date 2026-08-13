@@ -1,4 +1,4 @@
-M7 gate evidence — 2026-08-13 (rewritten at HEAD after THREE review rounds)
+M7 gate evidence — 2026-08-13 (rewritten at HEAD after FOUR review rounds)
 
 Gate: "ELT acceptance block (mart tests run in either mode)"
 
@@ -77,8 +77,12 @@ at first sync — they are the tool's output, not our DDL.)
    reproduces an identical md5 over every mart column; deleting one
    partition CHANGES the hash (guard), and re-materializing restores it.
 3. **"mart-backed numbers equal query-time numbers"** — against the RUNNING
-   API on real data: daily totals, one project's series filtered by
-   `project.id`, and `mart_tool_stats` against `tools.calls`. Day SETS are
+   API on real data, for EVERY mart column with a catalog counterpart:
+   sessions, input+output tokens, output tokens, cache-read tokens, cost,
+   and (via `mart_tool_stats`) tool calls. One project's series is compared
+   too, filtered by `project.id`. Only `duration_ms_sum` and
+   `duration_ms_p95` are mart-only — the catalog has nothing to compare them
+   to. Day SETS are
    compared BOTH WAYS at both levels — iterating one side only is a subset
    check that cannot see an absent partition. Two preconditions first:
    * the API must report `annotations.timezone: UTC`. The mart's day is a
@@ -97,9 +101,11 @@ at first sync — they are the tool's output, not our DDL.)
 
 ## seen red (a check counts only once it has failed)
 
-- Mart idempotency: `replace_partition` made append-only → 4 of 8 tests fail.
-- Mart-vs-query equality: `sum(output_tokens) - 1` → both equality checks
-  fail with exact numbers (mart 4371352 vs api 4371356).
+- Mart idempotency: `replace_partition`'s DELETE removed → 5 of 15 pipeline
+  tests fail.
+- Mart-vs-query equality: `sum(cache_read_tokens) + 1` → FAIL naming three
+  days with exact numbers (mart 1311062058 vs api 1311062057). An earlier
+  run of the same shape used `sum(output_tokens) - 1`.
 - Day-set equality: a partition deleted with materialize stubbed → FAIL
   naming 2026-07-22, where the old subset check said PASS.
 - Freshness: warehouse rows deleted with the sync stubbed → FAIL at 17,004 s
@@ -108,7 +114,9 @@ at first sync — they are the tool's output, not our DDL.)
   test fails (`session tz Asia/Tokyo changed the partition`).
 - The all-NULL coalesce: both coalesces removed → the partition aborts on a
   not-null violation and the test fails.
-- Asset deps: hardcoded → the subprocess deps test fails.
+- Asset deps: hardcoded on EITHER mart → the subprocess deps test fails (it
+  enumerates every asset in the module; naming one was how the second mart
+  kept a hardcoded dep through a green suite).
 - Project load: the `_configured` guard removed → loading without
   credentials fails.
 - Connector key: a 3-row day → the stream raises rather than emitting
@@ -116,7 +124,7 @@ at first sync — they are the tool's output, not our DDL.)
 - Connector `check`: both failure paths (unreachable; a metric it reads no
   longer published).
 
-## three review rounds, all DO NOT FLIP
+## four review rounds, all DO NOT FLIP
 
 **Round 1** — the acceptance block was passing on less than it claimed.
 Clause 3 was a SUBSET check (a day missing from the mart was never visited —
@@ -152,6 +160,17 @@ sync the OLD image after a version bump, and — the second blocker — that
 refuted coalesce claim and stale counts. The build protocol names that
 exact failure; it is why this file is now rewritten from runs at this
 commit rather than edited in place.
+
+**Round 4** — confirmed round 3's central fix real (the all-NULL test fails
+for the right reason: the group reaches the INSERT and violates the not-null
+column), and found three more. The refuted deps rationale still lived in
+`pipeline/README.md`, which made round 3's own "corrected everywhere" claim
+false — round 2's shape a third time. The deps test enumerated ONE of two
+marts. And `marts.py` claimed the catalog "exposes only their sum" for
+tokens, excusing three columns from comparison that in fact have catalog
+counterparts; clause 3 now compares them. Also: the test database used a
+fixed name and dropped it `with (force)`, so two concurrent runs terminated
+each other (reproduced: 23 errors) — it is per-process now.
 
 Also fixed from round 3: clause 2's precondition and hash are window-scoped;
 `analytics.raw_daily_usage` is asserted rather than described; a dangling

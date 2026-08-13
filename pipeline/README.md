@@ -23,8 +23,11 @@ the whole claim "the warehouse copy is faithful" reduces to, and
 
 In `analytics` mode the marts also declare Dagster deps on the Airbyte
 stream assets, so `AutomationCondition.eager()` has a real upstream. In
-`public` mode they declare none — otherwise the graph would fail to load on
-a machine with no Airbyte.
+`public` mode they declare none — not because a hardcoded dep would break
+the load (it would not: Dagster resolves an unknown dep to an external
+asset), but because it would LIE. The graph would show every mart waiting
+on a stream nothing produces, and `eager()` would be eager about an
+upstream that never lands.
 
 ## Running
 

@@ -10,11 +10,14 @@ Two rules the whole design serves:
 * **The mart must agree with the query API where they overlap.** The token,
   cost, session-count and tool-call aggregates are the same expressions
   `apps/api/src/query/metrics.catalog.ts` uses, and
-  `scripts/elt-acceptance.mjs` asserts that equality against a live /query.
-  Three columns have NO catalog counterpart and are mart-only by design —
-  `duration_ms_sum`, `duration_ms_p95`, and the split of tokens into input
-  and output (the catalog exposes only their sum). Saying "every aggregate
-  matches" would have been a claim three columns could not honour.
+  `scripts/elt-acceptance.mjs` asserts that equality against a live /query
+  for every column that HAS a counterpart: sessions, input+output tokens,
+  output tokens, cache-read tokens, cost, and tool calls.
+  Two columns are mart-only because the catalog has nothing to compare them
+  to: `duration_ms_sum` and `duration_ms_p95`. (An earlier version of this
+  docstring also claimed the token SPLIT was mart-only — false: the catalog
+  publishes `tokens.output` and `tokens.cache_read` as their own metrics.
+  M7 review round 4.)
   A mart that drifts from the query path is worse than no mart: the
   dashboard would show two different truths depending on which one answered.
 

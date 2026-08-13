@@ -156,9 +156,12 @@ class DailyUsage(Stream, IncrementalMixin):
                 "cost_estimated": row.get("cost.estimated"),
             }
             yield record
-            # Advance only on a record actually emitted: moving the cursor
-            # for an empty day would skip a day that simply had not been
-            # ingested yet when the sync ran.
+            # Advance only on a record actually emitted, so an empty day does
+            # not move the cursor past itself within this slice. Note the
+            # limit honestly: once a LATER day emits, the cursor passes the
+            # empty day for good, and a day whose data arrives afterwards is
+            # gone. Bounding that properly needs a lookback window; today the
+            # ingest sweep runs every 30 s, so the exposure is seconds.
             if record["ts"] is not None:
                 self._state = {
                     self.cursor_field: max(self._state.get(self.cursor_field, ""), record["ts"])

@@ -53,8 +53,15 @@ DEPS_PROBE = """
 import os, sys
 os.environ["ELT_SOURCE_SCHEMA"] = sys.argv[1]
 from pipeline.defs import marts
-print(sorted(d.asset_key.to_user_string()
-             for s in marts.mart_daily_usage.specs for d in s.deps))
+# EVERY mart, enumerated from the module — naming one asset here is how
+# `mart_tool_stats` kept a hardcoded dep through a green suite (M7 round 4),
+# which is the house rule "a check saying 'every X' ENUMERATES X".
+assets = [v for v in vars(marts).values() if hasattr(v, "specs") and hasattr(v, "keys")]
+out = {}
+for asset in assets:
+    for spec in asset.specs:
+        out[spec.key.to_user_string()] = sorted(d.asset_key.to_user_string() for d in spec.deps)
+print(sorted(out.items()))
 """
 
 
@@ -67,7 +74,13 @@ def test_marts_depend_on_the_airbyte_streams_only_in_analytics_mode() -> None:
     hardcoded (M7 review round 3). A subprocess is the only way to observe
     what the asset actually carries.
     """
-    for mode, expected in (("public", "[]"), ("analytics", "['raw_sessions']")):
+    expectations = {
+        "public": "[('mart_daily_usage', []), ('mart_tool_stats', [])]",
+        "analytics": (
+            "[('mart_daily_usage', ['raw_sessions']), ('mart_tool_stats', ['raw_tool_calls'])]"
+        ),
+    }
+    for mode, expected in expectations.items():
         result = subprocess.run(
             [sys.executable, "-c", DEPS_PROBE, mode],
             capture_output=True,
