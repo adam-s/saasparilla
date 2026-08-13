@@ -1,0 +1,122 @@
+M7 gate evidence — 2026-08-13
+
+Gate: "ELT acceptance block (mart tests run in either mode)"
+
+## what shipped
+
+T8.1 Airbyte — `abctl local install --low-resource-mode` (a kind Kubernetes
+cluster in Docker; abctl IS helm-on-kind, wrapped). Postgres source →
+Postgres destination landing the app schema in `analytics.raw_*`, with
+**incremental + dedup** on business cursors (`sessions.ended_at`,
+`tool_calls.started_at`) and PK dedup on `id`. Created by
+`scripts/airbyte-setup.mjs` — find-or-create by name, idempotent — because
+a connection clicked together in a browser cannot be reviewed, diffed, or
+reproduced on a fresh install.
+
+T8.2 Dagster — `pipeline/`, a `create-dagster` project whose two
+daily-partitioned assets build `analytics.mart_daily_usage` and
+`analytics.mart_tool_stats`. Recompute-and-replace: a partition's
+materialization deletes that day's rows and reinserts them in ONE
+transaction, so re-running is a no-op on the row set. Airbyte connections
+load as Dagster assets (`AirbyteWorkspace`), and the marts declare deps on
+those streams only in `analytics` mode — so the graph still loads on a
+machine with no Airbyte, and `AutomationCondition.eager()` has a real
+upstream when there is one.
+
+T8.3 custom connector — `connectors/source-saasparilla`, a real
+`airbyte-cdk` source over our OWN `/query` API. No PAT, no third-party rate
+limit. Built, imported into the cluster's containerd, registered as a
+custom source definition, and RUN BY THE PLATFORM: check succeeded inside
+the cluster and a sync landed 65 rows in `analytics.raw_daily_usage`
+(2026-07-19..2026-08-13).
+
+Migration 0005 declares the `analytics` schema and both mart tables in
+version control, so the ELT tools land somewhere that was declared for them
+rather than somewhere they invented at first sync.
+
+## verifiers (at HEAD)
+
+- `pnpm check`: exit 0 — typecheck + lint + 229 api / 47 web / 121 core /
+  42 obs-admin tests + 66 scrubber / 8 pipeline / 10 connector pytest +
+  ruff (check and format) on all three Python projects + web & obs-admin
+  builds + metric-id grep + scripts:syntax.
+- `node scripts/elt-acceptance.mjs --mode analytics`: 12/12, exit 0.
+- `node scripts/elt-acceptance.mjs --mode public`: 10/10, exit 0.
+- `node scripts/pipeline-drills.mjs` (M6 regression): 31/31, exit 0.
+- `pnpm obs:acceptance` (M5 regression): 6/6, exit 0 — api=up, scrubber=up.
+
+## the ELT acceptance block, clause by clause
+
+1. **"`analytics.raw_*` rows appear after one sync"** — first sync 70,092
+   rows; `raw_sessions` 1913 and `raw_tool_calls` 68,179 landed. The check
+   is NOT a row-count equality against the app schema: that schema is LIVE
+   (the 30 s ingest sweep adds rows mid-run) and a bare equality reported a
+   37-row "deficit" that was this session's own transcripts being ingested.
+   What a cursor-based incremental sync actually guarantees is **no gaps
+   below its own high-water mark**, and that is what is asserted: every
+   source row at or under the copy's max cursor is present (1912/1912
+   sessions, 68,179/68,179 tool calls).
+   Incremental proven separately: a second sync moved 2 rows, not 70,092,
+   and produced no duplicates.
+2. **"a 7-partition mart backfill is idempotent (re-run → identical rows)"**
+   — the busiest week is chosen from the data (an all-empty week would
+   re-run identically and prove nothing; a positive precondition asserts
+   the backfill produced rows). 123 mart rows; re-running all seven
+   partitions reproduces an identical md5 over the full row set. The
+   T8.2 AC's other half is also asserted: deleting one partition CHANGES
+   the snapshot (guard), and re-materializing it restores the exact hash.
+3. **"mart-backed numbers equal query-time numbers on fixtures"** — the
+   mart is compared against the RUNNING API's `/query` on real data: seven
+   daily totals match, and one project's series matches when filtered by
+   `project.id`. Two preconditions come first, because both bit:
+   * the API must report `annotations.timezone: UTC`. The mart's day is a
+     UTC calendar day; the API buckets in the server's timezone. Comparing
+     a UTC mart to America/New_York buckets compares different windows and
+     manufactures a product bug out of a config difference. The script
+     refuses to compare otherwise and says to restart with TZ=UTC.
+   * the per-project comparison filters by `project.id`, never by the
+     `group` label: `groupBy: project` labels rows with the leaf directory
+     name and those collide (27 projects on this machine are named "1" —
+     DECISIONS 2026-08-12 M3), so a label join silently compares the wrong
+     rows.
+4. **"mart tests run in either mode"** — the gate's own phrasing, made
+   executable two ways. `pipeline/tests/test_marts.py` builds
+   `analytics.raw_*` stand-ins (same columns PLUS the `_airbyte_*` metadata
+   the destination adds, so the SQL is proven to ignore extra columns
+   rather than never to have met them) and asserts the marts are
+   byte-identical in both modes. And `elt-acceptance.mjs --mode public|
+   analytics` runs the whole acceptance either way — public skips the two
+   sync clauses by design, which is why it reports 10 and analytics 12.
+
+## seen red (a check counts only once it has failed)
+
+- Mart idempotency: `replace_partition` made append-only → 4 of 8 pipeline
+  tests fail, including the either-mode equality.
+- Mart-vs-query equality: `sum(output_tokens) - 1` in the mart SQL → both
+  equality checks fail with exact numbers (mart 4371352 vs api 4371356).
+- Connector `check`: covered by tests that force the two failure paths —
+  API unreachable, and a metric this connector reads no longer published.
+
+## what the connector demonstrates (T8.3, the Span-shaped half)
+
+Span maintains live forks of `airbyte`, `airbyte-python-cdk` and
+`PyAirbyte`; writing a CDK connector is the literal job. This one:
+
+- implements all four protocol verbs, each verified by hand through the
+  image (`docker run … spec`) and through the platform;
+- makes `check` a REAL round trip — it asks `/metadata/metrics` whether the
+  metric ids it reads still exist, so a renamed metric fails check with a
+  readable message instead of syncing a column of nulls forever;
+- re-reads its cursor day INCLUSIVELY (a day is not final until it is over)
+  and does NOT advance the cursor on an empty day, because advancing there
+  would permanently skip a day whose data had merely not been ingested yet;
+- documents in its JSON schema that `project` is a display LABEL and not a
+  key, so a downstream join cannot quietly hit the name collision.
+
+The GitHub-source half of T8.3 is deliberately not built (DECISIONS
+2026-08-13): a stub serving canned GitHub REST fixtures would exercise the
+same CDK machinery to tell a product story rather than teach a mechanism.
+
+## what the review round caught
+
+(filled in below by the M7 review pass, before the gate is flipped)
