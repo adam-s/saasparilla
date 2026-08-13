@@ -104,8 +104,10 @@ deterministic and comparisons honest.
 ## 5. Budgets (`perf/budgets.json` — one file, three consumers)
 
 Consumed by `stress.mjs`/`ui-spec.mjs` (assert), obs-admin Budgets page
-(display), and CI (gate). Initial values — measured once, then ratcheted,
-never loosened silently:
+(display), and CI (gate). **`perf/budgets.json` is authoritative** — the
+block below is the spec's initial values, already ratcheted in M5 to the
+measured basis (DECISIONS 2026-08-12: warm 50→5, cold 500→100, events
+100→25). Ratcheted, never loosened silently:
 
 ```jsonc
 {

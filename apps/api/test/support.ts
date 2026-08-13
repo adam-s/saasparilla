@@ -24,7 +24,8 @@ export const BASE_REDIS = process.env["TEST_REDIS_URL"] ?? "redis://localhost:63
 export const pgUrl = (database: string): string => BASE_PG.replace(/\/[^/]+$/, `/${database}`);
 /** A dedicated logical Redis DB: db 0 is the dev stack's, and sharing it let a
  * persisted BullMQ job scheduler and a previous run's cache entries reach the
- * assertions. */
+ * assertions. Registry (keep current — a collision looks like flake): 0 dev ·
+ * 12 shutdown-e2e · 13 metrics-e2e · 14 http-e2e · 15 query-e2e. */
 export const redisUrl = (index: number): string => `${BASE_REDIS.replace(/\/\d+$/, "")}/${index}`;
 
 export interface TestApp {

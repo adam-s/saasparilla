@@ -2,9 +2,10 @@
 
 ## Current milestone
 
-**M5 next** — M0–M4 all passed (each adversarially reviewed, evidence in
-gates/, gate flipped). Update this pointer at every milestone transition;
-it is the resume anchor after any compaction.
+**M5 in progress** — T9.1–T9.5 built and committed; remaining: T9.6 skills,
+obs acceptance run (incl. obs-down ⇒ ui-spec green), one open ui-spec
+failure (see SCRATCH), evidence + reviewer + flip. M0–M4 passed. Update
+this pointer at every transition; it is the resume anchor after compaction.
 
 ## Session ritual (after every resume/compaction, before new work)
 
@@ -54,26 +55,30 @@ it is the resume anchor after any compaction.
   synthetic; privacy grep is the tripwire).
 - Editing docs/product/* except DECISIONS.md.
 
-## Efficiency rules (M3+M4 retros — the loops that cost real time)
+## Efficiency rules (M3–M5 retros — the loops that cost real time)
 
 - Test isolation is step zero, not a fix: fresh DB + own flushed Redis
   logical db BEFORE the first e2e (shared state cost ~15 rounds in M3).
-- All fixture rows go in the seed; each test reads its own time window;
-  any mid-test insert cleans up in `finally` — cleanup after an
+- All fixture rows go in the seed; each test reads its own window;
+  mid-test inserts clean up in `finally` — cleanup placed after an
   assertion poisons the suite at first failure.
 - A gate saying "every X" gets a test that ENUMERATES X from the source
-  of truth (the ErrorCode union, the SLOT map, budgets.json) — hand-listed
-  inventories missed members in both M3 and M4.
-- Live smoke: first assert the process on the port serves a HEAD build
-  (stale servers bit M3 AND M4); after a load test, restart before
-  probing error paths — you'll meet your own 429.
+  of truth — hand-listed inventories missed members in M3 and M4.
+- Live smoke: assert the port serves a HEAD build (stale servers bit M3
+  AND M4); after a load test, restart before probing error paths. A hung
+  port is often a stopped Docker daemon — `docker info` before debugging;
+  servers run via run_in_background, never nohup + sleep chains.
+- Two scenarios that must differ but print identical numbers: one is
+  measuring the wrong thing — the "cold" bench passed ?fresh=1, a param
+  /query ignores, and timed the cache. Read the handler before the bench.
+- Hand-parsed connection URLs drop components silently; unit-test every
+  part — BullMQ config kept REDIS_URL's host+port, lost its logical db,
+  and every test suite's jobs landed in the dev queue (M5).
 - Prefer Edit/Write over shell/python rewrites: external edits re-inject
   whole files into context (pure token cost).
-- Derive expectations from fixtures in code — hand-computed values were
-  wrong twice.
+- Derive expectations from fixtures in code — hand-computing was wrong twice.
 - A new check counts only once you have SEEN it red: break the thing and
-  watch it fail. "Page has text" passed five dead panels, and its
-  replacement's own wait was vacuous until proven against a hung API.
+  watch it fail — two M4 checks passed vacuously until proven.
 - Never loosen an assertion in the commit that changes what it asserts —
   an exact-match test regexed down hid a copy drift the same hour.
 - Anything rewritten during review gets a test pinning its semantics in

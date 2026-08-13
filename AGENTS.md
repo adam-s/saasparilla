@@ -47,12 +47,13 @@ works but can't be re-derived at a whiteboard has failed its purpose.
 
 ## Commands
 
-- `pnpm check` — typecheck + all tests + web build + metric-id grep, from
-  the root. Run before ending any task.
+- `pnpm check` — typecheck + all tests + web & obs-admin builds +
+  metric-id grep, from the root. Run before ending any task.
 - `pnpm ui-spec` — the browser verifier, from the root only. Needs the API
   on :3001 built from HEAD with `RATE_LIMIT_PER_MIN` raised, and
   `pnpm --filter web preview --port 4173` (never the dev server).
-- `docker compose up -d` — Postgres + Redis.
+- `docker compose up -d` — Postgres + Redis. `pnpm obs:up` — Prometheus +
+  Grafana (own compose project; the app must never need it).
 - `pnpm seed` — deterministic synthetic data; same input, same bytes.
 
 ## Conventions

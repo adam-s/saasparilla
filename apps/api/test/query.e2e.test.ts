@@ -1,6 +1,8 @@
 // e2e for the query plane (06-verification.md §API): the REAL Nest app over
 // supertest against a dockerized Postgres, on a hand-built fixture whose every
 // expected number is derivable by hand from the rows inserted below.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import type { INestApplication } from "@nestjs/common";
@@ -811,7 +813,13 @@ describe("the endpoints that have no provider yet", () => {
   it("serves the committed performance budgets", async () => {
     const res = await http().get("/perf/budgets");
     expect(res.status).toBe(200);
-    expect(res.body["api.query.warm.p95_ms"]).toBe(50);
+    // compared against the file, not a literal: budgets RATCHET, and a
+    // hardcoded 50 broke on the first ratchet (M5) — exactly the
+    // derive-from-source rule this suite already follows elsewhere
+    const committed = JSON.parse(
+      readFileSync(join(import.meta.dirname, "..", "..", "..", "perf", "budgets.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(res.body["api.query.warm.p95_ms"]).toBe(committed["api.query.warm.p95_ms"]);
     expect(typeof res.body.loadedAt).toBe("string");
   });
 });

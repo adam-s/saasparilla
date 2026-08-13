@@ -92,6 +92,8 @@ Format: `- YYYY-MM-DD M<milestone>: <decision> — <one-line reason>.`
 
 - 2026-08-12 M5: budgets ratcheted from spec initials to measured basis (api-bench baseline + stress run on the dev stack, 1905-session DB): api.query.warm.p95_ms 50→5 (measured 0.48), api.query.cold.p95_ms 500→100 (measured 9.78), api.events.p99_ms 100→25 (measured 1.53). Ratchet keeps a dropped cache visible: with the read path disabled, warm p95 measured 9.76 — over the new 5, under the old 50, so the old budget would have hidden exactly the regression the AC names.
 
+- 2026-08-12 M5: deviated from 05-obs-admin.md §1's error-rate PromQL: shipped `(sum(rate(...5xx...)) or vector(0)) / sum(rate(...))` — the spec's bare quotient returns NO series for a zero-error window, so a healthy service rendered "–" (unmeasured), while vector(0) on the denominator would turn "no traffic" into a flattering 0%. Numerator-only is the honest middle. Doc is frozen; flagged for the maintainer.
+
 ## Awaiting maintainer
 
 - Live hook installation: run `node --experimental-strip-types tools/install-hooks.ts --write` in YOUR OWN session after reviewing the build — the builder never touches the live `~/.claude/settings.json` (runbook Forbidden). Until then the dashboard's freshness comes from the 30s transcript scan alone.
