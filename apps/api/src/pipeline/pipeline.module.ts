@@ -29,6 +29,13 @@ export class OutboxRelayProcessor extends WorkerHost {
     // connect to a broker the test never started.
     if (parseTransport(this.config.get<string>("TRANSPORT")) === "direct")
       return { published: 0 };
+    // OUTBOX_RELAY_ENABLED=false must stop the WORKER, not just the scheduler,
+    // for the same reason INGEST_ENABLED does: schedulers live in Redis and
+    // outlive the process that created them, so one left by an earlier run can
+    // drive this worker in a process that never scheduled anything. A test
+    // asserting "relay published exactly N" cannot share its outbox with a
+    // timer, and lengthening the interval only makes the race rarer.
+    if (this.config.get("OUTBOX_RELAY_ENABLED") === "false") return { published: 0 };
     try {
       const published = await this.outbox.relay();
       if (published > 0) this.log.log(`relayed ${published} event(s) to Kafka`);
@@ -57,6 +64,10 @@ export class OutboxRelayScheduler implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     if (parseTransport(this.config.get<string>("TRANSPORT")) === "direct") return;
+    if (this.config.get("OUTBOX_RELAY_ENABLED") === "false") {
+      this.log.log("OUTBOX_RELAY_ENABLED=false — not scheduling the relay");
+      return;
+    }
     const everyMs = Number(this.config.get("OUTBOX_RELAY_INTERVAL_MS") ?? 1_000);
     try {
       // Fixed scheduler id: a restart REPLACES the schedule rather than

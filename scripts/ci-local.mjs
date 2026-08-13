@@ -23,6 +23,8 @@
 // are real differences no local script erases. `pnpm ci-parity` checks the
 // case-sensitivity class specifically, because it is the one that bites a Mac.
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const args = process.argv.slice(2);
 const has = (flag) => args.includes(flag);
@@ -31,28 +33,75 @@ const value = (flag) => {
   return index === -1 ? null : args[index + 1];
 };
 
-/** CI runs in UTC. Pinning it here is what makes a local run comparable — the
- *  ELT mart buckets days in UTC (AGENTS.md §Commands), so an unpinned laptop
- *  and the runner can disagree about which day a row belongs to. Timezone
- *  BREADTH is a different tool's job: `pnpm tz-matrix` deliberately runs the
- *  hostile zones this pins away. */
-const CI_ENV = { TZ: "UTC", CI: "true", FORCE_COLOR: "1" };
+/** Connection settings, read from `apps/api/.env.example` — the file the repo
+ *  tells a human to copy — rather than written here as a fourth copy of a port
+ *  number.
+ *
+ *  This exists because the first CI run failed and the local run had not.
+ *  `apps/api/.env` is gitignored, so this machine had DATABASE_URL and the
+ *  runner had nothing; `pnpm migrate` died on a checkout that was otherwise
+ *  identical. That is the exact failure mode this script is supposed to
+ *  prevent, and it survived precisely because the laptop was passing for a
+ *  reason CI could not reproduce.
+ *
+ *  So the pipeline now supplies the config itself, in BOTH places. A developer
+ *  with a customised .env still gets the documented one here — which is the
+ *  point: ci-local reproduces CI, it does not reproduce your desk. */
+function documentedEnv() {
+  const text = readFileSync(join(import.meta.dirname, "..", "apps", "api", ".env.example"), "utf8");
+  const env = {};
+  for (const line of text.split("\n")) {
+    const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line.trim());
+    // Only the two the pipeline needs. TRANSPORT and PORT are runtime choices
+    // for `pnpm dev`; the suites set their own (support.ts pins TRANSPORT).
+    if (match !== null && ["DATABASE_URL", "REDIS_URL"].includes(match[1]))
+      env[match[1]] = match[2];
+  }
+  if (env["DATABASE_URL"] === undefined)
+    throw new Error("apps/api/.env.example no longer defines DATABASE_URL");
+  return env;
+}
+
+/** TZ is pinned to UTC because the runner is: the ELT mart buckets days in UTC
+ *  (AGENTS.md §Commands), so an unpinned laptop and CI can disagree about which
+ *  day a row belongs to. Timezone BREADTH is a different tool's job —
+ *  `pnpm tz-matrix` deliberately runs the hostile zones this pins away. */
+const CI_ENV = { TZ: "UTC", CI: "true", FORCE_COLOR: "1", ...documentedEnv() };
 
 /**
  * The pipeline. One list, consumed by this script AND asserted against the
  * workflow by `pnpm ci-parity`.
  *
- * `services` deliberately starts only postgres and redis rather than the whole
- * compose file: those are what `pnpm check` needs. Redpanda, the scrubber
- * image and the console belong to `pnpm pipeline:drills`, which is its own gate
- * with its own broker — bringing them up here would add minutes to every PR to
- * exercise nothing.
+ * `services` starts postgres, redis AND redpanda, because that is what
+ * `pnpm check` actually needs: `apps/api/test/pipeline.e2e.test.ts` runs inside
+ * the api suite and talks to a broker on :19092.
+ *
+ * The first version started only postgres and redis, on the theory that Kafka
+ * belonged to `pnpm pipeline:drills`. It passed here and failed in CI for the
+ * second time in a row, for the same underlying reason as the .env miss: this
+ * laptop had a broker running from the dev stack, so `pnpm check` was quietly
+ * borrowing state a fresh checkout does not have. Which means `pnpm check` was
+ * not runnable on a clean machine at all — a defect the runner found for us.
+ *
+ * Still excluded: the scrubber image (a build) and the console (a UI). Nothing
+ * in `pnpm check` touches either.
  */
 export const STEPS = [
   {
     id: "services",
-    title: "start Postgres and Redis from the same compose file the laptop uses",
-    run: ["docker", "compose", "up", "-d", "postgres", "redis"],
+    title: "start Postgres, Redis and Redpanda from the compose file the laptop uses",
+    // --wait honours redpanda's healthcheck (`rpk cluster health`); postgres
+    // and redis declare none, so for those it means "running" and the poll
+    // below does the real work.
+    run: ["docker", "compose", "up", "-d", "--wait", "postgres", "redis", "redpanda"],
+  },
+  {
+    id: "topics",
+    title: "create the Kafka topics — infra's job, not the app's",
+    // The compose service that owns partition counts and retention. Runs to
+    // completion and is idempotent: its last command is `rpk topic list`, so a
+    // second run over existing topics still exits 0.
+    run: ["docker", "compose", "up", "redpanda-init"],
   },
   {
     id: "wait",
@@ -102,6 +151,8 @@ const TOOLS = [
 function run(command, commandArgs, { quiet = false } = {}) {
   const result = spawnSync(command, commandArgs, {
     stdio: quiet ? "pipe" : "inherit",
+    // CI_ENV last: the documented config WINS over whatever this shell
+    // exports, or the divergence just moves from a file to a shell profile.
     env: { ...process.env, ...CI_ENV },
     encoding: "utf8",
   });

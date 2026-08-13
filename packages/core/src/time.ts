@@ -30,6 +30,31 @@ export class CalendarDateError extends Error {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/** Formatters, cached by zone.
+ *
+ *  Constructing an `Intl.DateTimeFormat` is the expensive part of using one —
+ *  it resolves locale data — and `startOfCalendarDay` builds one on EVERY step
+ *  of its ~30-iteration binary search. So a single date conversion was paying
+ *  for thirty locale resolutions.
+ *
+ *  Found by CI rather than by profiling: the containment sweep took 1.3s here
+ *  and timed out at vitest's 5s default on a 2-vCPU runner. The honest fix was
+ *  the cost, not the timeout — this path runs on every query that buckets by
+ *  day, so the sweep was reporting a real inefficiency and not a slow test.
+ *
+ *  The key set is bounded by the tzdata zone list (~600), and every zone
+ *  reaching here has already passed `isValidTimezone`, so this cannot grow on
+ *  arbitrary input. */
+const FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+const formatter = (key: string, build: () => Intl.DateTimeFormat): Intl.DateTimeFormat => {
+  let cached = FORMATTERS.get(key);
+  if (cached === undefined) {
+    cached = build();
+    FORMATTERS.set(key, cached);
+  }
+  return cached;
+};
+
 /** The wall-clock parts of `instant` in `timeZone`, as an epoch-ms value read
  *  AS IF those parts were UTC. Subtracting the real instant gives the zone's
  *  offset at that moment — the standard trick, and the only way to do this
@@ -38,16 +63,20 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
  *  `hourCycle: "h23"` because `hour12: false` can render midnight as hour 24
  *  in some engines, which would push the reconstructed day forward by one. */
 function wallClockAsUtcMs(timeZone: string, instant: Date): number {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(instant);
+  const parts = formatter(
+    `wall:${timeZone}`,
+    () =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        hourCycle: "h23",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }),
+  ).formatToParts(instant);
   const at = (type: string): number => Number(parts.find((part) => part.type === type)?.value);
   return Date.UTC(at("year"), at("month") - 1, at("day"), at("hour"), at("minute"), at("second"));
 }
@@ -61,12 +90,16 @@ export function zoneOffsetMs(timeZone: string, instant: Date): number {
  *  `calendarDateIn` is built on top of this; using the guarded version here
  *  would recurse. */
 function rawDate(timeZone: string, instant: Date): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(instant);
+  return formatter(
+    `date:${timeZone}`,
+    () =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }),
+  ).format(instant);
 }
 
 /**

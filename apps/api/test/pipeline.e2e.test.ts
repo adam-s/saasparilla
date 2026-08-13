@@ -71,8 +71,13 @@ beforeAll(async () => {
       TRANSPORT: "kafka",
       KAFKA_TOPIC_EVENTS: TOPIC,
       KAFKA_BROKERS: BROKERS.join(","),
-      // The relay is driven by hand below: a 1 s scheduler would publish rows
-      // between the intake assertion and the "still unpublished" one.
+      // The relay is driven BY HAND below, so the background one is switched
+      // off rather than slowed down. A long interval only made the race rare:
+      // the scheduler still fires once on creation, and `attempts: 3` with
+      // exponential backoff can land a retry in the middle of this suite. That
+      // is the "publishes the unpublished tail" flake — it failed roughly one
+      // run in four here and blocked the first green CI run.
+      OUTBOX_RELAY_ENABLED: "false",
       OUTBOX_RELAY_INTERVAL_MS: "600000",
     },
   });
@@ -152,6 +157,11 @@ describe("intake writes the outbox, not events", () => {
 
 describe("the relay", () => {
   it("publishes the unpublished tail and marks it, once", async () => {
+    // Positive precondition FIRST, so a future failure says WHICH thing broke:
+    // "the rows were never written" and "relay under-published" are different
+    // bugs, and `expected 2 to be 3` alone cannot tell them apart. It could
+    // not, in CI, which is why this line exists.
+    expect(await outbox.depth()).toBe(3);
     const published = await outbox.relay();
     expect(published).toBe(3); // the three distinct insertIds above
     expect(await outbox.relay()).toBe(0); // nothing left to owe
