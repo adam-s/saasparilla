@@ -2,7 +2,8 @@
 // reduction is a pure module: M6's Python scrubber must agree with it, and
 // "no body ever reaches storage" has to be checkable, not asserted in prose.
 import { describe, expect, it } from "vitest";
-import { BODY_FIELDS, deriveInsertId, reduceHookPayload } from "./hook-reduce.ts";
+import { BODY_FIELDS, deriveInsertId, reduceHookPayload, stripBodies } from "./hook-reduce.ts";
+
 
 const postToolUse = {
   hook_event_name: "PostToolUse",
@@ -115,5 +116,13 @@ describe("deriveInsertId", () => {
 
   it("is stable under redelivery of the identical payload", () => {
     expect(deriveInsertId(postToolUse)).toBe(deriveInsertId({ ...postToolUse }));
+  });
+});
+
+describe("stripBodies", () => {
+  it("leaves the input untouched — the caller's object is not ours to edit", () => {
+    const input = { keep: 1, prompt: "text" };
+    stripBodies(input);
+    expect(input).toEqual({ keep: 1, prompt: "text" });
   });
 });

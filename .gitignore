@@ -19,3 +19,10 @@ temp/
 # real personal data never enters git
 fixtures/real/
 *.local.jsonl
+
+# python: uv recreates the venv from uv.lock, which IS committed
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/

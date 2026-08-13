@@ -1,0 +1,102 @@
+{
+  "//": "Shared redaction contract. apps/api/src/ingest/redact.test.ts and services/scrubber/tests/test_parity.py replay these; the TS mirror and the real detect-secrets library must produce identical output and identical per-type counts. Regenerate with tools/pipeline-fixtures.ts, which runs BOTH implementations and refuses to write when they disagree.",
+  "cases": [
+    {
+      "name": "the flagship: an AWS key seeded into a session title",
+      "input": "wire up billing (AKIAIOSFODNN7EXAMPLE)",
+      "expected": "wire up billing ([REDACTED:aws-key])",
+      "counts": {
+        "aws-key": 1
+      }
+    },
+    {
+      "name": "an AWS secret in a quoted assignment keeps its quotes",
+      "input": "aws_secret_access_key = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'",
+      "expected": "aws_secret_access_key = '[REDACTED:aws-key]'",
+      "counts": {
+        "aws-key": 1
+      }
+    },
+    {
+      "name": "a GitHub token is redacted whole, prefix included",
+      "input": "token ghp_012345678901234567890123456789012345 in the branch name",
+      "expected": "token [REDACTED:github-token] in the branch name",
+      "counts": {
+        "github-token": 1
+      }
+    },
+    {
+      "name": "a Slack bot token",
+      "input": "xoxb-1234567890-1234567890-abcdefghijklmnop",
+      "expected": "[REDACTED:slack-token]",
+      "counts": {
+        "slack-token": 1
+      }
+    },
+    {
+      "name": "a Slack incoming-webhook URL",
+      "input": "posts to https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX",
+      "expected": "posts to [REDACTED:slack-token]",
+      "counts": {
+        "slack-token": 1
+      }
+    },
+    {
+      "name": "a live Stripe key",
+      "input": "sk_live_0123456789abcdefghijklmn",
+      "expected": "[REDACTED:stripe-key]",
+      "counts": {
+        "stripe-key": 1
+      }
+    },
+    {
+      "name": "a private-key header",
+      "input": "-----BEGIN RSA PRIVATE KEY-----",
+      "expected": "-----[REDACTED:private-key]-----",
+      "counts": {
+        "private-key": 1
+      }
+    },
+    {
+      "name": "basic-auth credentials in a clone URL keep the host readable",
+      "input": "git clone https://deploy:hunter2@git.example.com/team/repo.git",
+      "expected": "git clone https://deploy:[REDACTED:basic-auth]@git.example.com/team/repo.git",
+      "counts": {
+        "basic-auth": 1
+      }
+    },
+    {
+      "name": "two secrets of different types in one string",
+      "input": "AKIAIOSFODNN7EXAMPLE and ghp_012345678901234567890123456789012345",
+      "expected": "[REDACTED:aws-key] and [REDACTED:github-token]",
+      "counts": {
+        "aws-key": 1,
+        "github-token": 1
+      }
+    },
+    {
+      "name": "a clean branch name is untouched",
+      "input": "feat/kafka-outbox",
+      "expected": "feat/kafka-outbox",
+      "counts": {}
+    },
+    {
+      "name": "a cwd is untouched",
+      "input": "/Users/demo/Projects/saasparilla",
+      "expected": "/Users/demo/Projects/saasparilla",
+      "counts": {}
+    },
+    {
+      "name": "already-redacted text is stable under a second pass",
+      "input": "wire up billing ([REDACTED:aws-key])",
+      "expected": "wire up billing ([REDACTED:aws-key])",
+      "counts": {}
+    },
+    {
+      "name": "an empty string",
+      "input": "",
+      "expected": "",
+      "counts": {}
+    }
+  ]
+}

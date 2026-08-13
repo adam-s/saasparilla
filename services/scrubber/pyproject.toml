@@ -1,0 +1,35 @@
+[project]
+name = "scrubber"
+version = "0.1.0"
+description = "Kafka consumer that inspects every usage event before it is stored"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "confluent-kafka>=2.15.0",  # same librdkafka core as the TS producer
+  "detect-secrets>=1.5.0",    # our TruffleHog-lite; Presidio is the named scale-up
+  "fastapi>=0.141.1",         # guardette parity: Span's privacy proxy is FastAPI + pydantic v2
+  "pydantic>=2.13.4",
+  "prometheus-client>=0.26.0",
+  "psycopg[binary]>=3.3.4",
+  "uvicorn>=0.52.1",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.1.1", "ruff>=0.16.2"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/scrubber"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

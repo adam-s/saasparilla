@@ -13,19 +13,31 @@ import {
   type OnApplicationBootstrap,
   type OnModuleDestroy,
 } from "@nestjs/common";
-import { InjectQueue } from "@nestjs/bullmq";
+import { getQueueToken } from "@nestjs/bullmq";
 import type { Queue } from "bullmq";
 import type { Pool } from "pg";
 import { PG_POOL } from "../../db.ts";
-import { INGEST_QUEUE, IngestModule } from "../../ingest/ingest.module.ts";
+import { IngestModule } from "../../ingest/ingest.module.ts";
+import { PipelineModule } from "../../pipeline/pipeline.module.ts";
+import { ALL_QUEUES } from "../../queues.ts";
 import { MetricsController } from "./metrics.controller.ts";
 import { setNewestIngestedMtime, setPoolProvider, setQueueProvider } from "./registry.ts";
+
+/** The queues to sample, resolved FROM the queue list rather than named here:
+ * @InjectQueue takes one name at a time, and a hand-written second sampler is
+ * how a queue ends up with no gauges. */
+const QUEUES_TOKEN = "SAMPLED_QUEUES";
+const sampledQueuesProvider = {
+  provide: QUEUES_TOKEN,
+  inject: ALL_QUEUES.map((name) => getQueueToken(name)),
+  useFactory: (...queues: Queue[]): Queue[] => queues,
+};
 
 @Injectable()
 export class MetricsWiring implements OnApplicationBootstrap, OnModuleDestroy {
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
-    @InjectQueue(INGEST_QUEUE) private readonly queue: Queue,
+    @Inject(QUEUES_TOKEN) private readonly queues: Queue[],
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -34,17 +46,19 @@ export class MetricsWiring implements OnApplicationBootstrap, OnModuleDestroy {
       idle: this.pool.idleCount,
       waiting: this.pool.waitingCount,
     }));
-    setQueueProvider(async () => {
-      const counts = await this.queue.getJobCounts("waiting", "active", "failed");
-      return [
-        {
-          queue: this.queue.name,
-          waiting: counts["waiting"] ?? 0,
-          active: counts["active"] ?? 0,
-          failed: counts["failed"] ?? 0,
-        },
-      ];
-    });
+    setQueueProvider(async () =>
+      Promise.all(
+        this.queues.map(async (queue) => {
+          const counts = await queue.getJobCounts("waiting", "active", "failed");
+          return {
+            queue: queue.name,
+            waiting: counts["waiting"] ?? 0,
+            active: counts["active"] ?? 0,
+            failed: counts["failed"] ?? 0,
+          };
+        }),
+      ),
+    );
     // Ingest lag must be right on the first scrape after a restart, not only
     // after the first sweep completes — the watermark already knows.
     try {
@@ -65,8 +79,8 @@ export class MetricsWiring implements OnApplicationBootstrap, OnModuleDestroy {
 }
 
 @Module({
-  imports: [IngestModule],
+  imports: [IngestModule, PipelineModule],
   controllers: [MetricsController],
-  providers: [MetricsWiring],
+  providers: [sampledQueuesProvider, MetricsWiring],
 })
 export class MetricsModule {}

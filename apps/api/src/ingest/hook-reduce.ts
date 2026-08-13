@@ -37,6 +37,25 @@ export const BODY_FIELDS = [
   "content",
 ] as const;
 
+/**
+ * Drops body fields wherever they appear, at any depth. This runs over EVERY
+ * event, hook or not: generic /events payloads are arbitrary by contract, so
+ * the rule has to be a deny-list — keep-listing them would delete the
+ * caller's own data. The scrubber applies the identical function in Python.
+ */
+export function stripBodies<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(stripBodies) as T;
+  if (typeof value === "object" && value !== null) {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      if ((BODY_FIELDS as readonly string[]).includes(key)) continue;
+      out[key] = stripBodies(item);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 /** Structural fields that survive reduction. */
 const KEEP_FIELDS = [
   "hook_event_name",
@@ -77,7 +96,9 @@ export function deriveInsertId(p: HookPayload): string | null {
   const session = p.session_id ?? "";
   switch (p.hook_event_name) {
     case "PostToolUse":
-      return p.tool_use_id ?? null;
+      // Typed string, but a hook body is caller-supplied JSON: a numeric
+      // tool_use_id would otherwise become a non-string idempotency key.
+      return typeof p.tool_use_id === "string" && p.tool_use_id !== "" ? p.tool_use_id : null;
     case "Stop":
       return `${session}:${p.prompt_id ?? ""}:stop`;
     case "UserPromptSubmit":

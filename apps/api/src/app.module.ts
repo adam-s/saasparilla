@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { TerminusModule } from "@nestjs/terminus";
+import { BullRootModule } from "./bull.module.ts";
 import { MetricsModule } from "./common/metrics/metrics.module.ts";
 import { RateLimitModule } from "./common/rate-limit.guard.ts";
 import { DbModule } from "./db.ts";
@@ -18,6 +19,7 @@ import { SessionsModule } from "./sessions/sessions.module.ts";
     TerminusModule,
     DbModule,
     RedisModule,
+    BullRootModule,
     RateLimitModule,
     IngestModule,
     QueryModule,

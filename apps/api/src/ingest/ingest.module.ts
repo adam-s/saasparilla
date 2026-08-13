@@ -1,17 +1,18 @@
 import { Injectable, Logger, Module, type OnModuleInit } from "@nestjs/common";
-import { ConfigModule, ConfigService } from "@nestjs/config";
+import { ConfigService } from "@nestjs/config";
 import { BullModule, InjectQueue } from "@nestjs/bullmq";
 import { Processor, WorkerHost } from "@nestjs/bullmq";
 import { Queue } from "bullmq";
 import type { Pool } from "pg";
 import { PG_POOL } from "../db.ts";
-import { redisConnectionOptions } from "../redis.ts";
+import { PipelineModule } from "../pipeline/pipeline.module.ts";
+import { INGEST_QUEUE } from "../queues.ts";
 import { EventsController } from "./events.controller.ts";
 import { EventsService } from "./events.service.ts";
 import { ImporterService } from "./importer.service.ts";
 import { ScannerService, defaultProjectsDir } from "./scanner.service.ts";
 
-export const INGEST_QUEUE = "ingest";
+export { INGEST_QUEUE };
 
 // ImporterService and ScannerService take a bare Pool so the `pnpm ingest`
 // CLI can construct them without booting the framework.
@@ -95,16 +96,7 @@ export class IngestScheduler implements OnModuleInit {
 }
 
 @Module({
-  imports: [
-    BullModule.forRootAsync({
-      imports: [ConfigModule],
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        connection: redisConnectionOptions(config.getOrThrow<string>("REDIS_URL")),
-      }),
-    }),
-    BullModule.registerQueue({ name: INGEST_QUEUE }),
-  ],
+  imports: [BullModule.registerQueue({ name: INGEST_QUEUE }), PipelineModule],
   controllers: [EventsController],
   providers: [
     EventsService,

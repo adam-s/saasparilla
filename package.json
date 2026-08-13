@@ -3,7 +3,8 @@
   "private": true,
   "packageManager": "pnpm@10.34.5",
   "scripts": {
-    "check": "pnpm -r typecheck && pnpm -r lint && pnpm -r test && pnpm --filter web build && pnpm --filter obs-admin build && pnpm metric-ids && pnpm scripts:syntax",
+    "check": "pnpm -r typecheck && pnpm -r lint && pnpm -r test && pnpm scrubber:check && pnpm --filter web build && pnpm --filter obs-admin build && pnpm metric-ids && pnpm scripts:syntax",
+    "scrubber:check": "cd services/scrubber && uv run --quiet pytest -q && uv run --quiet ruff check . && uv run --quiet ruff format --check .",
     "scripts:syntax": "for f in scripts/*.mjs scripts/lib/*.mjs; do node --check \"$f\" || exit 1; done; echo \"scripts:syntax: all verifier scripts parse\"",
     "metric-ids": "node scripts/metric-id-grep.mjs",
     "dev": "pnpm --parallel --filter ./apps/* dev",
@@ -18,6 +19,10 @@
     "bench": "node scripts/api-bench.mjs",
     "gates": "node scripts/gates.mjs status",
     "harness:assert": "node scripts/assert-harness.mjs"
+  },
+  "pnpm": {
+    "//": "The Kafka client is a librdkafka binding; without its install script there is no addon to load.",
+    "onlyBuiltDependencies": ["@confluentinc/kafka-javascript"]
   },
   "devDependencies": {
     "autocannon": "8.0.0",

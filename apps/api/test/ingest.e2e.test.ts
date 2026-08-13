@@ -10,6 +10,9 @@ import { migrate } from "../migrations/migrate.ts";
 import { ImporterService } from "../src/ingest/importer.service.ts";
 import { ScannerService } from "../src/ingest/scanner.service.ts";
 import { EventsService } from "../src/ingest/events.service.ts";
+import { ConfigService } from "@nestjs/config";
+import { KafkaProducer } from "../src/pipeline/kafka.producer.ts";
+import { OutboxService } from "../src/pipeline/outbox.service.ts";
 
 const ADMIN_URL =
   process.env["DATABASE_URL"] ?? "postgresql://saas:saas@localhost:5434/saasparilla";
@@ -72,7 +75,11 @@ beforeAll(async () => {
   pool = new Pool({ connectionString: TEST_URL });
   const importer = new ImporterService(pool);
   scanner = new ScannerService(pool, importer);
-  events = new EventsService(pool);
+  // TRANSPORT=direct: this suite asserts what lands in `events`, and the
+  // Kafka path deliberately leaves that write to the scrubber. The Kafka
+  // journey has its own suite (pipeline.e2e.test.ts).
+  const config = new ConfigService({ TRANSPORT: "direct" });
+  events = new EventsService(pool, new OutboxService(pool, new KafkaProducer(config)), config);
 
   fixtureDir = mkdtempSync(join(tmpdir(), "saasparilla-e2e-"));
   const projectDir = join(fixtureDir, "-Users-demo-Projects-e2e");

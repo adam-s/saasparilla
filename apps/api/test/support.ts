@@ -25,7 +25,8 @@ export const pgUrl = (database: string): string => BASE_PG.replace(/\/[^/]+$/, `
 /** A dedicated logical Redis DB: db 0 is the dev stack's, and sharing it let a
  * persisted BullMQ job scheduler and a previous run's cache entries reach the
  * assertions. Registry (keep current — a collision looks like flake): 0 dev ·
- * 12 shutdown-e2e · 13 metrics-e2e · 14 http-e2e · 15 query-e2e. */
+ * 11 pipeline-e2e · 12 shutdown-e2e · 13 metrics-e2e · 14 http-e2e ·
+ * 15 query-e2e. */
 export const redisUrl = (index: number): string => `${BASE_REDIS.replace(/\/\d+$/, "")}/${index}`;
 
 export interface TestApp {
@@ -59,6 +60,11 @@ export async function bootTestApp(options: {
   process.env["DATABASE_URL"] = url;
   process.env["REDIS_URL"] = redisUrl(options.redisDb);
   process.env["INGEST_ENABLED"] = "false";
+  // Kafka is the product default; `direct` is the test default. A suite that
+  // wants the real journey passes env.TRANSPORT = "kafka" and needs both a
+  // broker and a running scrubber — everything else asserts on `events` rows
+  // that the scrubber, not the API, would otherwise be writing.
+  process.env["TRANSPORT"] = "direct";
   for (const [key, value] of Object.entries(options.env ?? {})) process.env[key] = value;
 
   const pool = new Pool({ connectionString: url });
