@@ -27,6 +27,12 @@ const WEEK_START = "2026-05-04";
 const WEEK_END = "2026-05-10";
 const AS_OF = new Date("2026-05-11T08:00:00Z");
 
+/** Content the digest must never carry off the machine. Both are longer than any
+ *  project path in the fixture, which is what makes the length bound below a
+ *  real check rather than a coincidence. */
+const SECRET_TITLE = "SECRET-SESSION-TITLE-refactor-the-billing-code-for-acme-corp";
+const SECRET_PATH = "/Users/demo/Projects/busy/src/secret-customer-list.ts";
+
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 async function seed(db: Pool): Promise<void> {
@@ -53,7 +59,7 @@ async function seed(db: Pool): Promise<void> {
                              cache_creation_tokens, est_cost_usd, shape, shape_evidence)
        values ($1,$2,$3,'claude-opus-5',$4,$4::timestamptz + interval '10 min',2,
                $5,$6,0,0,$7,$8,'["fixture"]'::jsonb)`,
-      [uuid(n), project, `session ${n}`, startedAt, input, output, cost, shape],
+      [uuid(n), project, n === 1 ? SECRET_TITLE : `session ${n}`, startedAt, input, output, cost, shape],
     );
 
   // Focus time, so the digest's focusSeconds is compared against a NON-ZERO
@@ -61,12 +67,12 @@ async function seed(db: Pool): Promise<void> {
   // null-duration call floors to 30s ⇒ 120s in the window. Without these the
   // comparison would be 0 === 0 and would prove nothing about the merge path.
   await db.query(
-    `insert into tool_calls (id, session_id, turn_idx, name, started_at, duration_ms, is_error) values
-       ('d1', $1, 0, 'Bash', '2026-05-04T10:00:00Z', 60000, false),
-       ('d2', $1, 0, 'Read', '2026-05-04T10:00:30Z', 60000, false),
-       ('d3', $1, 1, 'Edit', '2026-05-04T10:05:00Z', null,  true),
-       ('d4', $2, 0, 'Bash', '2026-05-11T10:00:00Z', 60000, false)`,
-    [uuid(1), uuid(6)],
+    `insert into tool_calls (id, session_id, turn_idx, name, file_path, started_at, duration_ms, is_error) values
+       ('d1', $1, 0, 'Bash', $3, '2026-05-04T10:00:00Z', 60000, false),
+       ('d2', $1, 0, 'Read', $3, '2026-05-04T10:00:30Z', 60000, false),
+       ('d3', $1, 1, 'Edit', $3, '2026-05-04T10:05:00Z', null,  true),
+       ('d4', $2, 0, 'Bash', $3, '2026-05-11T10:00:00Z', 60000, false)`,
+    [uuid(1), uuid(6), SECRET_PATH],
   );
 }
 
@@ -223,5 +229,53 @@ describe("generating and storing", () => {
 
     const response = await request(app.getHttpServer()).get("/digest/latest").expect(200);
     expect(response.body.digest).toMatchObject({ weekStart: WEEK_START, bodyMd: "- bullet" });
+  });
+});
+
+describe("the egress audit — what leaves the machine", () => {
+  it("stores an input_summary carrying no string longer than a project path", async () => {
+    // 06-verification.md §LLM names this test by name. The digest is the one
+    // feature that ships a summary of private work to a model, and
+    // `input_summary` is the record of exactly what was sent. Session titles are
+    // user prose and tool_call file_paths are filesystem paths; both are in the
+    // fixture, and both are longer than any project path in it — which is what
+    // makes the length bound below a check rather than a coincidence.
+    await pool.query("delete from digests");
+    const { service } = withModel({ text: "- a bullet", model: "m" });
+    await service.generate(AS_OF);
+
+    const { rows } = await pool.query<{ input_summary: unknown }>(
+      "select input_summary from digests",
+    );
+    const summary = rows[0]!.input_summary;
+    const serialized = JSON.stringify(summary);
+
+    // Positive precondition: the fixture really does contain both secrets, so
+    // "absent from the summary" means something.
+    const seeded = await pool.query<{ n: number }>(
+      "select (select count(*) from sessions where title = $1) + (select count(*) from tool_calls where file_path = $2) as n",
+      [SECRET_TITLE, SECRET_PATH],
+    );
+    expect(Number(seeded.rows[0]!.n)).toBeGreaterThan(0);
+
+    expect(serialized).not.toContain(SECRET_TITLE);
+    expect(serialized).not.toContain(SECRET_PATH);
+
+    // The stated bound, enumerated rather than eyeballed: every string anywhere
+    // in the structure, against the longest project path the fixture holds. A
+    // new field carrying prose fails here without anyone remembering to look.
+    const strings: string[] = [];
+    const walk = (value: unknown): void => {
+      if (typeof value === "string") strings.push(value);
+      else if (Array.isArray(value)) value.forEach(walk);
+      else if (value !== null && typeof value === "object")
+        Object.values(value as Record<string, unknown>).forEach(walk);
+    };
+    walk(summary);
+    const { rows: paths } = await pool.query<{ path: string }>("select path from projects");
+    const longestProjectPath = Math.max(...paths.map((row) => row.path.length));
+    const worst = strings.reduce((a, b) => (a.length >= b.length ? a : b), "");
+    expect(strings.length).toBeGreaterThan(0);
+    expect(worst.length).toBeLessThanOrEqual(longestProjectPath);
   });
 });
