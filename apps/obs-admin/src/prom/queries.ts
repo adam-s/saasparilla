@@ -121,6 +121,14 @@ export const PROCESS_SERIES: PanelSeries[] = [
   { key: "heap", label: "heap used", query: "nodejs_heap_size_used_bytes" },
 ]
 
+// CPU is its own panel, not a third line on Process: cores and bytes cannot
+// share a Y axis. rate(process_cpu_seconds_total) is "cores used" — 1.0 means
+// one core saturated, the honest ceiling for a single-threaded event loop.
+// Event-loop lag (top row) is the symptom; this is the cause.
+export const CPU_SERIES: PanelSeries[] = [
+  { key: "cpu", label: "cores used", query: "rate(process_cpu_seconds_total[1m])" },
+]
+
 export const INGEST_SERIES: PanelSeries[] = [
   {
     key: "upserted",

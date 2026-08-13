@@ -1,7 +1,7 @@
 // Section 4: the resource row — pool, process, ingest (05-obs-admin.md §4).
 import { latestValue } from "@/prom/client"
 import { useInstant } from "@/prom/hooks"
-import { INGEST_SERIES, POOL_SERIES, POOL_WAITING, PROCESS_SERIES } from "@/prom/queries"
+import { CPU_SERIES, INGEST_SERIES, POOL_SERIES, POOL_WAITING, PROCESS_SERIES } from "@/prom/queries"
 import { SeriesPanel } from "./series-panel"
 
 function PoolPanel() {
@@ -41,6 +41,20 @@ function ProcessPanel() {
   )
 }
 
+function CpuPanel() {
+  return (
+    <SeriesPanel
+      slot="cpu-panel"
+      title="CPU"
+      description="Cores used (user + system) over a 1-minute rate."
+      series={CPU_SERIES}
+      kind="line"
+      emptyText="No CPU samples in this window."
+      caption="Near 1.0 means the event loop's one core is saturated — expect the lag tile to breach next."
+    />
+  )
+}
+
 function IngestPanel() {
   return (
     <SeriesPanel
@@ -57,9 +71,10 @@ function IngestPanel() {
 
 export function ResourceRow() {
   return (
-    <section className="grid gap-4 lg:grid-cols-3" data-slot="resource-row">
+    <section className="grid gap-4 lg:grid-cols-2 xl:grid-cols-4" data-slot="resource-row">
       <PoolPanel />
       <ProcessPanel />
+      <CpuPanel />
       <IngestPanel />
     </section>
   )
