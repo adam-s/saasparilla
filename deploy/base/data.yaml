@@ -1,0 +1,179 @@
+# The stateful dependencies, in-cluster.
+#
+# kubernetes-flux.md §phase-10 left this open — "Postgres/Redis stay
+# compose-local or in-cluster via chart dependencies — either, but say why" —
+# and its own AWS leg (step 4) settles it: in-cluster with a small PVC, a lab
+# and not HA. Said here, on the manifests, rather than only in a doc.
+#
+# The broker follows for the reason logged in DECISIONS (M9 broker-1): the
+# scrubber is in this base and is a Kafka CONSUMER, so a base without a broker
+# does not run. Pointing it at the host's compose broker would break the one
+# property the whole exercise demonstrates — that swapping Gitea→GitHub and
+# registry:2→ECR changes *nothing else*.
+#
+# Plain manifests, no operator and no chart: three single-replica workloads are
+# not what an operator is for, and a reader can hold all of this in their head.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector: { app: postgres }
+  ports: [{ port: 5432, targetPort: 5432, name: postgres }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres }
+  template:
+    metadata:
+      labels: { app: postgres }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports: [{ containerPort: 5432, name: postgres }]
+          envFrom:
+            - secretRef: { name: saasparilla-db }
+          # `pg_isready` for BOTH probes, because it is a shallow check of the
+          # thing itself — the same reason ci-local polls it instead of
+          # trusting `compose up --wait`, which calls a container with no
+          # healthcheck ready the moment it is merely running.
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "saas"] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "saas"] }
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          volumeMounts:
+            - { name: pgdata, mountPath: /var/lib/postgresql/data }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+  volumeClaimTemplates:
+    - metadata: { name: pgdata }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+spec:
+  selector: { app: redis }
+  ports: [{ port: 6379, targetPort: 6379, name: redis }]
+---
+# A Deployment, not a StatefulSet, and deliberately WITHOUT persistence.
+# Redis here is cache plus the BullMQ spine; on restart the caches refill and
+# the job schedulers are re-upserted by `onModuleInit` (they are keyed by a
+# fixed id precisely so a restart REPLACES rather than stacks). Losing that
+# state is a cold start, not data loss. A queue whose loss mattered would need
+# AOF and a PVC — say which you have.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: redis }
+  template:
+    metadata:
+      labels: { app: redis }
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports: [{ containerPort: 6379, name: redis }]
+          readinessProbe:
+            exec: { command: ["redis-cli", "ping"] }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: 6379 }
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redpanda
+spec:
+  selector: { app: redpanda }
+  ports:
+    - { port: 9092, targetPort: 9092, name: kafka }
+    - { port: 9644, targetPort: 9644, name: admin }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redpanda
+spec:
+  serviceName: redpanda
+  replicas: 1
+  selector:
+    matchLabels: { app: redpanda }
+  template:
+    metadata:
+      labels: { app: redpanda }
+    spec:
+      containers:
+        - name: redpanda
+          image: redpandadata/redpanda:v26.2.1
+          # ONE advertised address, because there is one network. The compose
+          # file needs two listeners (in-network vs host) and this does not —
+          # every client here resolves the same Service DNS. What survives is
+          # the rule underneath: a client uses the ADVERTISED address after
+          # metadata discovery, so it must be one the client can route to.
+          # `redpanda:9092` is that name, and with a single broker the
+          # ClusterIP always lands on the only pod. A multi-broker cluster
+          # would need per-pod advertised addresses over headless DNS
+          # (`redpanda-0.redpanda:9092`) — a different exercise.
+          args:
+            - redpanda
+            - start
+            - --kafka-addr=internal://0.0.0.0:9092
+            - --advertise-kafka-addr=internal://redpanda:9092
+            - --rpc-addr=0.0.0.0:33145
+            - --advertise-rpc-addr=$(POD_NAME).redpanda:33145
+            - --mode=dev-container
+            - --smp=1
+            - --default-log-level=info
+          env:
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+          ports:
+            - { containerPort: 9092, name: kafka }
+            - { containerPort: 9644, name: admin }
+          readinessProbe:
+            exec:
+              command:
+                ["/bin/sh", "-c", "rpk cluster health -X brokers=localhost:9092 | grep -q 'Healthy:.*true'"]
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 20
+          livenessProbe:
+            tcpSocket: { port: 9092 }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          volumeMounts:
+            - { name: redpanda-data, mountPath: /var/lib/redpanda/data }
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits: { memory: 2Gi }
+  volumeClaimTemplates:
+    - metadata: { name: redpanda-data }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources: { requests: { storage: 2Gi } }

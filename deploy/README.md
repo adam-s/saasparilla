@@ -1,0 +1,81 @@
+# deploy/ — the Kustomize base (T10.1)
+
+What runs in a cluster, described once and env-agnostic. Nothing here names an
+environment, a hostname or a tuned replica count; overlays under
+`clusters/<env>/` do that (T10.2), following the layout in
+[docs/kubernetes-flux.md](../docs/kubernetes-flux.md) §layout — *"`clusters/<env>/`
+contains no workloads"*.
+
+Validate it without a cluster:
+
+```sh
+pnpm deploy-lint     # also runs inside pnpm check
+kubectl kustomize deploy/base   # the render, if you want to read it
+```
+
+## What is here, and why
+
+| File | Holds |
+| --- | --- |
+| `config.yaml` | ConfigMap of in-cluster wiring + a lab-only Secret |
+| `data.yaml` | Postgres, Redis, Redpanda — the stateful dependencies |
+| `topics.yaml` | the Job that creates the Kafka topics |
+| `apps.yaml` | api, web, obs-admin, scrubber |
+
+**The broker is in-cluster** (DECISIONS `M9 broker-1`). `IMPLEMENTATION.md`
+§T10.1 puts the scrubber in this base, the scrubber is a Kafka *consumer*, so a
+base without a broker does not run. Pointing it at the host's compose broker
+was rejected: it breaks the property the exercise exists to demonstrate — that
+swapping Gitea→GitHub and registry:2→ECR changes *nothing else*.
+
+**Topics are created by a Job**, mirroring compose's `redpanda-init`. Partition
+count is an infrastructure decision — raising it later re-shuffles
+key→partition for keys already in flight — and an app that creates its own
+topics hides that from review. The Job is idempotent because Flux will re-apply
+it, and a permanently-failing Job holds a Kustomization not-Ready forever.
+
+**Ingest is off** (`INGEST_ENABLED=false`). The scanner reads
+`~/.claude/projects` — the maintainer's real transcripts. A cluster has no such
+directory and must never be given one. Left on, it would sweep an empty path
+and look perfectly healthy.
+
+## The probes are not symmetric, on purpose
+
+A probe is worth only what its endpoint reports:
+
+- **api** `/healthz` is terminus: 200 iff *both* Postgres and Redis answer. That
+  is a **readiness** probe — take me out of the Service while my dependencies
+  are down. As liveness it would be actively harmful: a brief Postgres wobble
+  would restart every API pod at once, converting a recoverable dependency blip
+  into an outage. Liveness here is a TCP socket: *is this still a server*.
+- **scrubber** `/healthz` reports the **consumer's** state, not the web
+  server's. Its own module docstring says an HTTP layer that can answer while
+  consumption is dead "would be a liveness probe that lies", and that
+  restarting the pod is the correct response. So both probes use it.
+- **web / obs-admin** are static bundles behind nginx. No dependency exists for
+  a readiness probe to check, so both probes are the same shallow GET.
+
+`deploy-lint` enforces the trap in this: a container that serves HTTP may not
+use a `tcpSocket` readiness probe, because a socket that accepts while the
+database is gone puts the pod into the Service to serve 503s.
+
+## What deploy-lint checks that a schema validator would not
+
+Kubeconform and friends check *shape*. These check *agreement*:
+
+- the kustomization and the directory match **both ways** — a file on disk that
+  nobody lists looks deployed, reviews clean, and never reaches the cluster
+- every Service selector matches a real pod template (else: DNS resolves,
+  connections hang, no endpoints)
+- every hostname in the ConfigMap names a Service this base defines — the
+  cluster form of config that points at something nothing serves
+- images are pinned, because `:latest` makes the running version unknowable and
+  gives image automation no tag to compare
+
+## Not here yet
+
+Images are named `localhost:5000/saasparilla-*` but **nothing builds them yet**
+— api, web and obs-admin have no Dockerfile. That, the registry, and the
+`$imagepolicy` markers Flux needs arrive with T10.3, where they are exercised
+rather than asserted. Envoy Gateway and the `dependsOn` ordering are the
+infrastructure layer, T10.2.

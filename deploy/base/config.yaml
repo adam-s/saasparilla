@@ -1,0 +1,52 @@
+# Wiring the cluster's copy of the app needs. Everything here addresses a
+# Service by NAME — `postgres`, `redis`, `redpanda` — which is the whole point
+# of doing this in Kubernetes: the same binaries that read localhost:5434 from
+# a .env read a DNS name here, and nothing in the application changed.
+#
+# `scripts/deploy-lint.mjs` asserts every hostname below is a Service this base
+# actually defines. A manifest pointing at a name nothing serves is the K8s
+# version of the bug that shipped `/mcp` unguarded: it looks configured.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: saasparilla-config
+data:
+  DATABASE_URL: postgresql://saas:saas@postgres:5432/saasparilla
+  REDIS_URL: redis://redis:6379
+  # The INTERNAL listener. There is no dual-listener problem in-cluster —
+  # every client resolves the same Service DNS — which is exactly why the
+  # compose file needs the trick and this does not.
+  KAFKA_BROKERS: redpanda:9092
+  KAFKA_TOPIC_EVENTS: usage-events
+  TRANSPORT: kafka
+  # Mart days are UTC (AGENTS.md §Commands). A node in another zone would
+  # bucket a different day for the same instant.
+  TZ: UTC
+  # No provider in the cluster: `claude` is not on this PATH and no key is
+  # mounted, so the two LLM panels are correctly absent.
+  LLM_PROVIDER: "none"
+  # THE IMPORTANT ONE. Ingest reads `~/.claude/projects` — the maintainer's
+  # real transcripts. A cluster has no such directory and must never be given
+  # one, so the scanner is off and stays off. Leaving it on would not fail
+  # loudly; it would sweep an empty path and look healthy.
+  INGEST_ENABLED: "false"
+  DIGEST_ENABLED: "false"
+---
+# Lab credential, and nothing else. It is the same `saas:saas` the tracked
+# docker-compose.yml already uses, so this file leaks nothing that was not
+# already public in the repo — but it is a Secret rather than a ConfigMap so
+# the shape is right when a real deployment swaps it for an external one
+# (Pod Identity / External Secrets; see kubernetes-flux.md §AWS leg).
+#
+# A minted token — Gitea's, a registry's, AWS's — must NEVER land in a tracked
+# file. The privacy grep does not look for credentials, so that rule is
+# enforced by discipline and review, not by a script.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: saasparilla-db
+type: Opaque
+stringData:
+  POSTGRES_USER: saas
+  POSTGRES_PASSWORD: saas
+  POSTGRES_DB: saasparilla

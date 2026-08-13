@@ -1,0 +1,189 @@
+# The four workloads IMPLEMENTATION §T10.1 names: api, web, obs-admin,
+# scrubber. Env-agnostic — no replica counts tuned, no hostnames, no
+# environment in any name. Overlays patch those (kubernetes-flux.md §layout:
+# "clusters/<env>/ contains no workloads").
+#
+# PROBES ARE NOT SYMMETRIC, and that is the interesting part of this file.
+# A probe is only as good as what its endpoint actually reports:
+#
+#   api/healthz       terminus, 200 iff BOTH pg and redis answer. A deep
+#                     dependency check. Correct for READINESS — take me out of
+#                     the Service while my dependencies are down. Fatal as
+#                     liveness: a brief Postgres blip would restart every API
+#                     pod at once, turning a recoverable dependency wobble into
+#                     an outage. So liveness here is a TCP socket: "is this
+#                     process still a server".
+#
+#   scrubber/healthz  reports the CONSUMER's state, not the web server's — its
+#                     module docstring says so: "an HTTP layer that can answer
+#                     while consumption is dead would be a liveness probe that
+#                     lies", and "an orchestrator restarting this pod is the
+#                     correct response to a consumer that stopped". So this one
+#                     IS a correct liveness probe, and was designed to be.
+#
+# Two services, two wirings, each justified by what the endpoint measures.
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+spec:
+  selector: { app: api }
+  ports: [{ port: 3001, targetPort: 3001, name: http }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: api }
+  template:
+    metadata:
+      labels: { app: api }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3001"
+        prometheus.io/path: /metrics
+    spec:
+      containers:
+        - name: api
+          image: localhost:5000/saasparilla-api:0.1.0
+          ports: [{ containerPort: 3001, name: http }]
+          envFrom:
+            - configMapRef: { name: saasparilla-config }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 768Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector: { app: web }
+  ports: [{ port: 80, targetPort: 80, name: http }]
+---
+# `web` and `obs-admin` are static bundles behind nginx: `vite build` output,
+# not a node process. Nothing to be deep about, so both probes are the same
+# shallow HTTP GET — there is no dependency for a readiness probe to check.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: web }
+  template:
+    metadata:
+      labels: { app: web }
+    spec:
+      containers:
+        - name: web
+          image: localhost:5000/saasparilla-web:0.1.0
+          ports: [{ containerPort: 80, name: http }]
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: obs-admin
+spec:
+  selector: { app: obs-admin }
+  ports: [{ port: 80, targetPort: 80, name: http }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: obs-admin
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: obs-admin }
+  template:
+    metadata:
+      labels: { app: obs-admin }
+    spec:
+      containers:
+        - name: obs-admin
+          image: localhost:5000/saasparilla-obs-admin:0.1.0
+          ports: [{ containerPort: 80, name: http }]
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: scrubber
+spec:
+  selector: { app: scrubber }
+  ports: [{ port: 8100, targetPort: 8100, name: http }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scrubber
+spec:
+  # One replica on purpose. A second would join the same consumer group and
+  # take partitions — which is the correct way to scale this, but changes what
+  # "restart the pod whose consumer stopped" means, and the point of the lab is
+  # the GitOps loop rather than consumer-group rebalancing.
+  replicas: 1
+  selector:
+    matchLabels: { app: scrubber }
+  template:
+    metadata:
+      labels: { app: scrubber }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8100"
+        prometheus.io/path: /metrics
+    spec:
+      containers:
+        - name: scrubber
+          image: localhost:5000/saasparilla-scrubber:0.1.0
+          ports: [{ containerPort: 8100, name: http }]
+          envFrom:
+            - configMapRef: { name: saasparilla-config }
+          # Both probes hit the same endpoint here, and correctly: it reports
+          # the consumer, so "not consuming" should both remove this pod from
+          # the Service and restart it.
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 512Mi }

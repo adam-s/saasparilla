@@ -1,0 +1,22 @@
+# The env-agnostic base. Overlays patch it; it names no environment, no
+# hostname and no replica count worth tuning.
+#
+# `scripts/deploy-lint.mjs` asserts this list and the directory agree in BOTH
+# directions — a file here that is not on disk, and a manifest on disk that is
+# not listed. The second is the one that bites: an unreferenced file looks
+# deployed, reviews clean, and never reaches the cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - config.yaml
+  - data.yaml
+  - topics.yaml
+  - apps.yaml
+
+# Applied to everything, so `kubectl get all -l app.kubernetes.io/part-of=saasparilla`
+# is the whole system and a stray object is visible by its absence.
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/part-of: saasparilla

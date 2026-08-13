@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "pnpm@10.34.5",
   "scripts": {
-    "check": "pnpm -r typecheck && pnpm -r lint && pnpm -r test && pnpm scrubber:check && pnpm pipeline:check && pnpm connector:check && pnpm --filter web build && pnpm --filter obs-admin build && pnpm metric-ids && pnpm privacy && pnpm scripts:syntax",
+    "check": "pnpm -r typecheck && pnpm -r lint && pnpm -r test && pnpm scrubber:check && pnpm pipeline:check && pnpm connector:check && pnpm --filter web build && pnpm --filter obs-admin build && pnpm metric-ids && pnpm privacy && pnpm deploy-lint && pnpm scripts:syntax",
     "scrubber": "cd services/scrubber && uv run --quiet python -m scrubber",
     "scrubber:check": "cd services/scrubber && uv run --locked --quiet pytest -q && uv run --locked --quiet ruff check . && uv run --locked --quiet ruff format --check .",
     "pipeline:drills": "node scripts/pipeline-drills.mjs",
@@ -32,7 +32,8 @@
     "privacy": "node scripts/privacy-grep.mjs",
     "privacy:history": "node scripts/privacy-grep.mjs --history",
     "ci-local": "node scripts/ci-local.mjs",
-    "ci-parity": "node scripts/ci-parity.mjs"
+    "ci-parity": "node scripts/ci-parity.mjs",
+    "deploy-lint": "node scripts/deploy-lint.mjs"
   },
   "pnpm": {
     "//": "The Kafka client is a librdkafka binding; without its install script there is no addon to load.",

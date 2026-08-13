@@ -1,0 +1,44 @@
+# Topics are created here, not by the app — the same decision the compose file
+# makes with its `redpanda-init` service, and this is its cluster counterpart.
+# Without it the relay and the scrubber both start against a topic that does
+# not exist, which is a first-boot failure that looks like a broker problem.
+#
+# Why it stays infra: partition count is not an application choice. Raising it
+# later re-shuffles key→partition for keys already in flight, and an app that
+# creates its own topics hides that decision from review.
+#
+# The DLT gets the SAME 7-day retention as the main topic, deliberately: a dead
+# letter is parked verbatim (original bytes, so a replay is faithful), which
+# means a message rejected BEFORE inspection can still hold an unredacted
+# secret. Inheriting the cluster default would keep it indefinitely.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: redpanda-topics
+spec:
+  # Bounded retries rather than unbounded: if this cannot succeed in six
+  # attempts the broker is not coming up, and a Job retrying forever hides that
+  # behind a pod that looks busy.
+  backoffLimit: 6
+  template:
+    spec:
+      # OnFailure, so the Job simply waits out a broker that is still starting
+      # instead of needing an initContainer to duplicate the readiness probe.
+      restartPolicy: OnFailure
+      containers:
+        - name: rpk
+          image: redpandadata/redpanda:v26.2.1
+          command: ["/bin/bash", "-c"]
+          # Idempotent by construction: `topic create` on an existing topic is
+          # an error, so the chain ends with `topic list`, whose exit code is
+          # the container's. A re-run over existing topics still exits 0 —
+          # which matters because Flux will re-apply this Job's manifest and
+          # a failing Job would hold the Kustomization not-Ready forever.
+          args:
+            - >
+              rpk topic create usage-events -p 3 -r 1 -c retention.ms=604800000 -X brokers=redpanda:9092;
+              rpk topic create usage-events.dlt -p 1 -r 1 -c retention.ms=604800000 -X brokers=redpanda:9092;
+              rpk topic list -X brokers=redpanda:9092
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }

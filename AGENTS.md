@@ -52,8 +52,8 @@ Every tracked top-level entry, so a reader never has to guess:
   layer reads · `gates/` + `gates.json` — the done-ledger · `docs/` — study
   tracks + `product/` (frozen). `docs/DESIGN.md` is T6.1, not written yet.
 - `.github/` — the CI workflow (a wrapper: one `run:` step) + `rulesets/`,
-  branch protection as code. `README.md` is the front door from GitHub; it
-  points here rather than restating anything.
+  branch protection as code · `deploy/` — the Kustomize base (`pnpm
+  deploy-lint`) · `README.md`, the front door from GitHub: pointers only.
 - Each Python project owns a `pyproject.toml` + uv lock; its pytest and ruff
   run inside `pnpm check`, under `--locked` so a stale lock fails.
 
