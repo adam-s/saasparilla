@@ -1,0 +1,176 @@
+"""The marts: daily-partitioned analytics tables, recomputed and replaced.
+
+Two rules the whole design serves:
+
+* **Recompute-and-replace, never increment.** A partition's materialization
+  deletes that partition's rows and reinserts them in one transaction, so
+  re-running it is a no-op on the row set. Incrementing would make a
+  double-run silently double the numbers — the failure that cannot be
+  detected from the mart alone.
+* **The mart must agree with the query API.** Every aggregate below is the
+  same expression `apps/api/src/query/metrics.catalog.ts` uses, and
+  `scripts/elt-acceptance.mjs` asserts the equality against a live /query.
+  A mart that drifts from the query path is worse than no mart: the
+  dashboard would show two different truths depending on which one answered.
+
+Source schema is configurable (ELT_SOURCE_SCHEMA), which is what makes the
+mart tests runnable in either mode — `analytics` reads Airbyte's synced
+`raw_*` copy, `public` reads the app schema directly. The SQL is identical
+either way; only the FROM changes, which is exactly the claim "the warehouse
+copy is faithful" reduces to.
+"""
+
+# NO `from __future__ import annotations` here: it stringifies every
+# annotation, and Dagster resolves `context: AssetExecutionContext` at
+# decoration time — with the import on, every asset fails to load with
+# "Cannot annotate `context` parameter".
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
+
+import dagster as dg
+import psycopg
+# By NAME, not `dg.AssetExecutionContext`: Dagster matches the annotation
+# textually and rejects the dotted form.
+from dagster import AssetExecutionContext
+
+# The fixture corpus starts in 2026-01; a start date before the data simply
+# gives empty partitions, which is the honest state for a day with no work.
+START_DATE = os.environ.get("ELT_PARTITION_START", "2026-01-01")
+
+daily = dg.DailyPartitionsDefinition(start_date=START_DATE)
+
+
+def database_url() -> str:
+    return os.environ.get("DATABASE_URL", "postgresql://saas:saas@localhost:5434/saasparilla")
+
+
+def source_schema() -> str:
+    """`analytics` (Airbyte's raw_* copy) or `public` (the app schema).
+
+    Named per-mode rather than hardcoded so the acceptance block's "mart tests
+    run in either mode" is a config change, not a code path.
+    """
+    return os.environ.get("ELT_SOURCE_SCHEMA", "public")
+
+
+def source_table(name: str) -> str:
+    """Airbyte lands streams with a `raw_` prefix (destination stream prefix);
+    the app schema has none. One place that knows the difference."""
+    schema = source_schema()
+    return f'analytics."raw_{name}"' if schema == "analytics" else f'public."{name}"'
+
+
+@contextmanager
+def connection() -> Iterator[psycopg.Connection]:
+    conn = psycopg.connect(database_url())
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def replace_partition(conn: psycopg.Connection, table: str, day: str, insert_sql: str) -> int:
+    """Delete-then-insert for one day, in ONE transaction.
+
+    The delete and the insert must not be separately visible: a reader between
+    them would see the day as empty, and a crash between them would leave it
+    that way. This is the whole "idempotent re-materialization" claim, and it
+    is three lines of SQL rather than a merge strategy.
+    """
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(f"delete from {table} where day = %s::date", (day,))
+        cur.execute(insert_sql, (day, day))
+        return cur.rowcount
+
+
+# `at time zone 'UTC'` on both sides of every bucket: the query API buckets in
+# the caller's timezone, and a mart cannot hold one row per zone. UTC is the
+# mart's documented meaning (migration 0005 comments say so on the column).
+DAILY_USAGE_SQL = """
+insert into analytics.mart_daily_usage
+  (day, project_id, sessions, input_tokens, output_tokens,
+   cache_read_tokens, cache_creation_tokens, est_cost_usd)
+select
+  date_trunc('day', started_at at time zone 'UTC')::date as day,
+  project_id,
+  count(*)                          as sessions,
+  sum(input_tokens)                 as input_tokens,
+  sum(output_tokens)                as output_tokens,
+  sum(cache_read_tokens)            as cache_read_tokens,
+  sum(cache_creation_tokens)        as cache_creation_tokens,
+  -- sum() over all-NULL returns NULL, which is the app's rule: a session
+  -- whose model has no published price costs null, never 0 (01-domain.md).
+  sum(est_cost_usd)                 as est_cost_usd
+from {sessions}
+where started_at >= %s::date and started_at < (%s::date + interval '1 day')
+group by 1, 2
+"""
+
+TOOL_STATS_SQL = """
+insert into analytics.mart_tool_stats
+  (day, tool_name, calls, errors, duration_ms_sum, duration_ms_p95)
+select
+  date_trunc('day', started_at at time zone 'UTC')::date as day,
+  name                                        as tool_name,
+  count(*)                                    as calls,
+  count(*) filter (where is_error)            as errors,
+  coalesce(sum(duration_ms), 0)               as duration_ms_sum,
+  -- Within the partition only; percentiles do not merge across days.
+  percentile_cont(0.95) within group (order by duration_ms)::int as duration_ms_p95
+from {tool_calls}
+where started_at >= %s::date and started_at < (%s::date + interval '1 day')
+group by 1, 2
+"""
+
+
+@dg.asset(
+    partitions_def=daily,
+    group_name="marts",
+    kinds={"postgres"},
+    description="Per-day, per-project token and cost totals — the same aggregates /query computes.",
+    automation_condition=dg.AutomationCondition.eager(),
+)
+def mart_daily_usage(context: AssetExecutionContext) -> dg.MaterializeResult:
+    day = context.partition_key
+    with connection() as conn:
+        rows = replace_partition(
+            conn,
+            "analytics.mart_daily_usage",
+            day,
+            DAILY_USAGE_SQL.format(sessions=source_table("sessions")),
+        )
+    return dg.MaterializeResult(
+        metadata={"rows": rows, "day": day, "source": source_table("sessions")}
+    )
+
+
+@dg.asset(
+    partitions_def=daily,
+    group_name="marts",
+    kinds={"postgres"},
+    description="Per-day, per-tool call counts, error counts and in-day p95 duration.",
+    automation_condition=dg.AutomationCondition.eager(),
+)
+def mart_tool_stats(context: AssetExecutionContext) -> dg.MaterializeResult:
+    day = context.partition_key
+    with connection() as conn:
+        rows = replace_partition(
+            conn,
+            "analytics.mart_tool_stats",
+            day,
+            TOOL_STATS_SQL.format(tool_calls=source_table("tool_calls")),
+        )
+    return dg.MaterializeResult(
+        metadata={"rows": rows, "day": day, "source": source_table("tool_calls")}
+    )
+
+
+def partition_keys_between(start: str, end: str) -> list[str]:
+    """Inclusive day list — used by the acceptance script's backfill."""
+    return [
+        key
+        for key in daily.get_partition_keys()
+        if datetime.fromisoformat(start) <= datetime.fromisoformat(key) <= datetime.fromisoformat(end)
+    ]
