@@ -50,5 +50,7 @@ the report too.
 ## Cleanup
 
 stress prints its psql delete line for the synthetic `stress-*` insertIds —
-run it. Restart the API before any follow-up error-path probing: a
-just-hammered process answers differently.
+run it (since M6 it deletes from BOTH `events` and `outbox`: kafka is the
+default transport, so every receipt also left an outbox row). Restart the
+API before any follow-up error-path probing: a just-hammered process
+answers differently.

@@ -409,9 +409,11 @@ applies `*.sql` in lexicographic order inside a transaction. AC: running twice
 is a no-op; `\dt` shows all eight tables.
 
 `0001_init.sql` is the **phase-2 scope only**. Later phases add numbered
-migrations: `0002` outbox + `events.redactions` (M6), `0003` the
-`analytics` schema grant (M7 — Airbyte/Dagster own its tables), `0004`
-`digests` + `llm_calls` (M8). Entity definitions for those live in
+migrations, and numbers are claimed in BUILD order, not reserved by this
+list — `0002` (project-path fix) and `0003` (ingest heartbeat) landed en
+route, so M6's outbox + `events.redactions` shipped as `0004`. Next:
+`0005` the `analytics` schema grant (M7 — Airbyte/Dagster own its tables),
+`0006` `digests` + `llm_calls` (M8). Entity definitions for those live in
 [product/01-domain.md](product/01-domain.md); never widen 0001
 retroactively.
 
@@ -949,3 +951,9 @@ so diffs are reviewable). Real personal transcripts are never committed —
       ≈ 1,100 ids — a server-side LEAVES_OF op if a machine ever has that
       many); `projects.path` collisions dedupe to the first id in the tree
       (0 rows affected today; migration 0002 explains why paths can collide).
+- [ ] M6 debt: obs-admin has NO asserting browser layer — ui-spec gates only
+      the web app, and every M5 review blocker was a rendered-page defect;
+      `apps/api/test/query.e2e.test.ts` is 983 lines vs the 500-line rule;
+      outbox rows are kept forever by design (insert_id is the dedup index) —
+      revisit retention when `events` gets a policy; the debug trace spine
+      (docs/debugging.md) has now slipped M5→M6→M7.

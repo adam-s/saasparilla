@@ -121,11 +121,15 @@ scrubber** → Postgres. `TRANSPORT=direct` exists for unit tests only.
   `read_committed`) is **Kafka→Kafka only** — the moment you write Postgres
   you're outside it. For read-Kafka-write-DB, exactly-once = at-least-once
   delivery + idempotent write, period. Free win: since 3.0 producers default
-  `enable.idempotence=true, acks=all` (KIP-679).
+  `enable.idempotence=true, acks=all` (KIP-679) — **Java client only**;
+  librdkafka-based clients (confluent JS and Python) still default it OFF,
+  so ours sets it explicitly on both producers.
 - **Offset commits**: commit after processing, never on poll timer —
   auto-commit converts at-least-once into at-most-once on crash. Batch the
   commits; the post-process-pre-commit crash window is exactly why the
-  consumer must be idempotent.
+  consumer must be idempotent. Retry-in-place gotcha (cost a real bug in
+  M6): confluent-kafka's `seek()` takes a `TopicPartition` and RAISES on a
+  `Message` — unit fakes can't catch it, only a run against the broker.
 - **Outbox**: same-transaction outbox row + async relay turns the dual-write
   problem into local-transaction + at-least-once. CDC beats polling for the
   relay.

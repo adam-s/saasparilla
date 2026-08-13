@@ -43,7 +43,11 @@ works but can't be re-derived at a whiteboard has failed its purpose.
   `insertId`), `POST /query`.
 - `apps/web` — React + Vite dashboard: TanStack Query/Table, shadcn/ui,
   Tailwind.
-- `docs/DESIGN.md` — the system-design writeup.
+- `apps/obs-admin` — the hand-built PromQL dashboard + budgets board (:5174).
+- `services/scrubber` — Python 3.12 Kafka consumer (uv): the pipeline's
+  privacy enforcement. Its pytest + ruff run inside `pnpm check`.
+- `docs/DESIGN.md` — the system-design writeup (T6.1 — not written yet;
+  don't go looking for it).
 
 ## Commands
 

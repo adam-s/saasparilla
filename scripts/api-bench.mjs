@@ -230,5 +230,7 @@ console.log(`\nwrote ${path}`);
 console.log("report-only: diff two labels to justify an optimisation; stress.mjs is the gate.");
 console.log(
   `the firehose left rows behind — clean up with:\n` +
-    `  psql "$DATABASE_URL" -c "delete from events where insert_id like '${EVENT_PREFIX}-%'"`,
+    // events AND outbox: under the default kafka transport every receipt
+    // leaves an outbox row too (insert_id kept for dedup).
+    `  psql "$DATABASE_URL" -c "delete from events where insert_id like '${EVENT_PREFIX}-%'; delete from outbox where insert_id like '${EVENT_PREFIX}-%'"`,
 );

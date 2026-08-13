@@ -1,6 +1,6 @@
--- Phase-2 scope only. Later phases add numbered migrations (0002 outbox +
--- events.redactions, 0003 analytics grant, 0004 digests + llm_calls);
--- 0001 is never widened retroactively.
+-- Phase-2 scope only. Later phases add numbered migrations in build order
+-- (0004 outbox + events.redactions shipped in M6; next: 0005 analytics
+-- grant, 0006 digests + llm_calls); 0001 is never widened retroactively.
 
 create table projects (
   id         text primary key,          -- munged dir, e.g. -Users-adamsohn-Projects-saasparilla

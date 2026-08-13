@@ -3,10 +3,11 @@
 **Status: design only — nothing below is built yet.** The three
 implementations this file names (`packages/core/src/debug.ts`,
 `services/scrubber/src/debug.py`, `apps/web/src/debug.ts`) do not exist.
-This file once projected core/web for M5; M5 closed without them (the
-runbook's M5 row never included them — DECISIONS 2026-08-13), so all
-three now target M6 alongside the scrubber. Until then, treat every path
-and env var here as a spec, not a fact.
+This has now slipped twice: projected for M5 (closed without it — the
+runbook's M5 row never included it), retargeted to M6, and M6 also closed
+without it (DECISIONS 2026-08-13 ×2). Current target: **M7**, where the
+Dagster pipeline will want the trace spine anyway. Until built, treat
+every path and env var here as a spec, not a fact.
 
 Ported from goldseam's proven pattern
 (`~/Projects/goldseam/.agents/reference/debug-tracing.md`): built-in,

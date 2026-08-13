@@ -9,11 +9,10 @@ it is the resume anchor after compaction.
 
 ## Session ritual (after every resume/compaction, before new work)
 
-1. `pwd` — confirm repo root.
+1. `pwd`; `git log --oneline -20`.
 2. Read `temp/SCRATCH.md` + `gates.json` (`pnpm gates`).
-3. `git log --oneline -20`.
-4. `./init.sh` — brings the stack up, asserts harness.
-5. One end-to-end smoke before new work.
+3. `./init.sh` — stack up, DB migrated, harness asserted.
+4. One end-to-end smoke before new work.
 
 ## Gate ledger rule
 
@@ -64,9 +63,8 @@ it is the resume anchor after compaction.
   lists missed members in M3, M4, and twice in M5.
 - An invariant fix greps every CONSUMER of the identifier first —
   api.error_rate_5xx had three; one-per-round cost two extra reviews (M5).
-- Live smoke: the port serves a HEAD build against a MIGRATED db (M3, M4;
-  M6's dev API ran unmigrated and every relay job failed — tests migrate
-  their own db, so only the real stack shows it); restart after a load test
+- Live smoke: the port serves a HEAD build against a MIGRATED db (bit M3,
+  M4, M6 — init.sh now migrates every session); restart after a load test
   before probing error paths; a hung port is often a stopped Docker daemon
   (`docker info` first); servers via run_in_background.
 - A probe counts only after ONE sampled response is verified 2xx and the
@@ -76,12 +74,15 @@ it is the resume anchor after compaction.
   connection URLs drop parts silently, so unit-test every part (BullMQ kept
   host+port, lost the logical db — M5).
 - Verifiers mirror the app's semantics: import the module or read the
-  rendered page, never re-derive and never regex-parse source — ui-spec's
-  UTC window faked a product bug and the web's re-derived leaf-only blanked
-  interiors (M4/M5), and source-parsing raised two false alarms (M5).
-- Prefer Edit/Write over shell/python rewrites (external edits re-inject
-  whole files: pure token cost); derive expectations from fixtures in code
-  — hand-computing was wrong twice.
+  rendered page — never re-derive, never regex-parse source (faked a
+  product bug, blanked interiors, two false alarms — M4/M5).
+- Prefer Edit/Write over shell rewrites — re-injecting files is pure
+  token cost; derive expectations from fixtures in code, not by hand.
+- Unit fakes pin YOUR contract, not the library's — every third-party
+  client call gets one run against the real dependency: faked seek()
+  passed while the real one takes a TopicPartition and crashed the
+  consumer (M6). A failure drill ends by probing EVERY process left alive
+  — that sweep caught the API dying on a Postgres restart (M6).
 - A new check counts only once you have SEEN it red — break the thing or
   revert the fix and watch it fail (vacuous passes in M4 and M5).
 - Never loosen an assertion in the commit that changes what it asserts;
@@ -95,6 +96,5 @@ it is the resume anchor after compaction.
 
 ## Cadence
 
-- Commit before every risky step; conventional messages + the co-author
-  line. Milestone commits list the gates passed.
-- One BUILDLOG line per work session (date, milestone, change, gates).
+- Commit before every risky step (conventional + co-author line; milestone
+  commits list gates passed); one BUILDLOG line per work session.

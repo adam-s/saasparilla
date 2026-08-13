@@ -411,6 +411,9 @@ const path = await writeArtifact(".perf", LABEL, "stress.json", report);
 
 console.log(`\n${results.length - failed.length}/${results.length} checks passed · wrote ${path}`);
 console.log(
-  `clean up with: psql "$DATABASE_URL" -c "delete from events where insert_id like '${PREFIX}-%'"`
+  // Both tables: kafka is the default transport, so every receipt also left
+  // an outbox row (payload cleared, insert_id kept for dedup) — events alone
+  // was the pre-M6 shape.
+  `clean up with: psql "$DATABASE_URL" -c "delete from events where insert_id like '${PREFIX}-%'; delete from outbox where insert_id like '${PREFIX}-%'"`
 );
 process.exit(failed.length === 0 ? 0 : 1);
