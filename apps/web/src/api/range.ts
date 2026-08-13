@@ -1,7 +1,19 @@
 // The global time range (04-web-app.md): a `?range=` URL param resolved into
 // the inclusive YYYY-MM-DD window /query wants, plus the matching previous
-// window for delta chips. Dates are local — the API reports its timezone in
-// annotations.timezone and both run on the same machine.
+// window for delta chips.
+//
+// These dates are CALENDAR dates in the server's analytics timezone, which
+// `GET /metadata/features` publishes. They used to be the browser's: every
+// window came from `new Date()` read through `getFullYear/getMonth/getDate`
+// and was then interpreted by the API in ITS zone. With the API on TZ=UTC and
+// a browser in America/New_York that hid every evening after 20:00 local —
+// four hours a day, silently, because the two calendars disagreed about which
+// day "today" was.
+//
+// So the split is now structural rather than remembered: converting an INSTANT
+// to a DATE requires a zone (`todayIn`), and everything downstream is arithmetic
+// on date STRINGS, which needs no zone at all. Passing a `Date` where a window
+// is wanted no longer type-checks.
 import type { Granularity } from "./types"
 
 export const RANGE_KEYS = ["7d", "30d", "90d", "all"] as const
@@ -19,21 +31,37 @@ export function isRangeKey(value: string | null): value is RangeKey {
   return value !== null && (RANGE_KEYS as readonly string[]).includes(value)
 }
 
-export function toDateString(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+/**
+ * Today's calendar date in `timeZone` — the one place an instant becomes a date.
+ *
+ * `en-CA`'s short date IS ISO 8601, which is why the API's own `todayIn`
+ * (apps/api/src/common/dates.ts) is written the same way. Both sides therefore
+ * answer "what day is it" with the same algorithm and the same zone.
+ */
+export function todayIn(timeZone: string, now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now)
 }
 
+/** Shift a calendar date by whole days. UTC is a neutral frame for the
+ *  arithmetic here, never a claim about anyone's zone — the string goes in and
+ *  comes back out in the same calendar. Mirrors the API's `daysBefore`. */
 export function addDays(date: string, days: number): string {
-  const [y, m, d] = date.split("-").map(Number)
-  return toDateString(new Date(y, m - 1, d + days))
+  const shifted = new Date(`${date}T00:00:00Z`)
+  shifted.setUTCDate(shifted.getUTCDate() + days)
+  return shifted.toISOString().slice(0, 10)
 }
 
-/** Inclusive window ending today. "all" starts at the earliest session date. */
-export function windowFor(range: RangeKey, today: Date, earliest?: string): DateWindow {
-  const end = toDateString(today)
-  if (range === "all") return { start: earliest ?? addDays(end, -365), end }
-  return { start: addDays(end, -(DAYS[range] - 1)), end }
+/** Inclusive window ending on `today`. "all" starts at the earliest session's
+ *  date. `today` is a date string, not a Date: the caller has already decided
+ *  whose calendar it is. */
+export function windowFor(range: RangeKey, today: string, earliest?: string): DateWindow {
+  if (range === "all") return { start: earliest ?? addDays(today, -365), end: today }
+  return { start: addDays(today, -(DAYS[range] - 1)), end: today }
 }
 
 /** The equal-length window immediately before `w`; null when it can't exist. */
@@ -69,18 +97,17 @@ export function bucketsIn(w: DateWindow, granularity: Exclude<Granularity, "hour
 
 function truncate(date: string, granularity: Exclude<Granularity, "hour">): string {
   if (granularity === "day") return date
-  const [y, m, d] = date.split("-").map(Number)
-  if (granularity === "month") return toDateString(new Date(y, m - 1, 1))
-  const local = new Date(y, m - 1, d)
-  const weekday = (local.getDay() + 6) % 7 // Monday = 0
-  return toDateString(new Date(y, m - 1, d - weekday))
+  if (granularity === "month") return `${date.slice(0, 7)}-01`
+  // getUTCDay because the string was framed in UTC above; Monday = 0.
+  const weekday = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7
+  return addDays(date, -weekday)
 }
 
 function stepFrom(date: string, granularity: Exclude<Granularity, "hour">): string {
   if (granularity === "day") return addDays(date, 1)
   if (granularity === "week") return addDays(date, 7)
-  const [y, m] = date.split("-").map(Number)
-  return toDateString(new Date(y, m, 1))
+  const [year, month] = date.split("-").map(Number)
+  return month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, "0")}-01`
 }
 
 export function rangeLabel(range: RangeKey): string {

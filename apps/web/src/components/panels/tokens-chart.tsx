@@ -25,14 +25,14 @@ type Point = { bucket: string } & Record<Series, number>
 
 export function TokensChart({ filters }: { filters?: QueryFilter[] }) {
   const [range] = useRange()
-  const window = useDateWindow(range, new Date())
+  const window = useDateWindow(range)
   const granularity = granularityFor(range)
   const slots = useSlots()
   const metrics = slots.ids(SLOT.seriesTotal, SLOT.seriesOutput, SLOT.seriesCacheRead)
   const slotProblem = slotFailure(slots, metrics)
 
   const query = useMetrics(
-    metrics
+    metrics && window
       ? {
           metrics,
           groupBy: null,
@@ -71,7 +71,7 @@ export function TokensChart({ filters }: { filters?: QueryFilter[] }) {
   }
   // Zero-fill: the API omits buckets with no rows, which would otherwise draw
   // as a straight line across a gap in activity.
-  const data: Point[] = bucketsIn(window, granularity).map(
+  const data: Point[] = (window === null ? [] : bucketsIn(window, granularity)).map(
     (bucket) => byBucket.get(bucket) ?? { bucket, output: 0, input: 0, cacheRead: 0 }
   )
 

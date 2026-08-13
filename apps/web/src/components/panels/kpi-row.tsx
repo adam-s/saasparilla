@@ -12,8 +12,8 @@ const CARDS = [SLOT.kpiTokens, SLOT.kpiCost, SLOT.kpiSessions, SLOT.kpiFocus] as
 
 export function KpiRow({ filters }: { filters?: QueryFilter[] }) {
   const [range] = useRange()
-  const window = useDateWindow(range, new Date())
-  const previous = previousWindow(range, window)
+  const window = useDateWindow(range)
+  const previous = window === null ? null : previousWindow(range, window)
   const slots = useSlots()
   const metrics = slots.ids(...CARDS)
 
@@ -24,7 +24,7 @@ export function KpiRow({ filters }: { filters?: QueryFilter[] }) {
     timeDimension: { granularity: null, start, end },
   })
 
-  const current = useMetrics(metrics ? body(window.start, window.end) : null)
+  const current = useMetrics(metrics && window ? body(window.start, window.end) : null)
   const prior = useMetrics(metrics && previous ? body(previous.start, previous.end) : null)
 
   // The catalog names the metrics these cards ask for; without it — or without

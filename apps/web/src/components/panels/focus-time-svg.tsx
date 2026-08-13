@@ -3,8 +3,8 @@
 // 14 days on purpose (the range picker doesn't reach it), because the panel
 // answers "when do I actually work?", not "how much this quarter?".
 import { formatDuration } from "core"
-import { useMetrics } from "@/api/hooks"
-import { addDays, toDateString } from "@/api/range"
+import { useMetrics, useServerTimezone } from "@/api/hooks"
+import { addDays, todayIn } from "@/api/range"
 import { SLOT, slotFailure, useSlots, valueOf } from "@/api/slots"
 import type { QueryFilter } from "@/api/types"
 import { PanelEmpty, PanelError, PanelSkeleton } from "@/components/states"
@@ -35,15 +35,18 @@ function labelFor(date: string, hour: number): string {
 }
 
 export function FocusTimeSvg({ filters }: { filters?: QueryFilter[] }) {
-  const today = new Date()
-  const end = toDateString(today)
-  const start = addDays(end, -(DAYS - 1))
+  // The grid's days AND its hours are the server's, because the API buckets
+  // them there — the columns below are not the reader's hours unless the two
+  // zones agree, which is why the axis names the zone.
+  const timezone = useServerTimezone()
+  const end = timezone === undefined ? undefined : todayIn(timezone)
+  const start = end === undefined ? undefined : addDays(end, -(DAYS - 1))
   const slots = useSlots()
   const metric = slots.id(SLOT.kpiFocus)
   const slotProblem = slotFailure(slots, metric ? [metric] : null)
 
   const query = useMetrics(
-    metric
+    metric && start !== undefined && end !== undefined
       ? {
           metrics: [metric],
           groupBy: null,
@@ -59,7 +62,8 @@ export function FocusTimeSvg({ filters }: { filters?: QueryFilter[] }) {
   for (const row of query.data?.rows ?? [])
     if (typeof row.ts === "string") byBucket.set(row.ts, valueOf(row, metric) ?? 0)
 
-  const dates = Array.from({ length: DAYS }, (_, i) => addDays(start, i))
+  const dates =
+    start === undefined ? [] : Array.from({ length: DAYS }, (_, i) => addDays(start, i))
   const max = Math.max(0, ...byBucket.values())
   const width = LABEL_W + HOURS * (CELL + GAP)
   const height = DAYS * (CELL + GAP) + LABEL_H
@@ -140,6 +144,16 @@ export function FocusTimeSvg({ filters }: { filters?: QueryFilter[] }) {
                   {String(hour).padStart(2, "0")}:00
                 </text>
               ))}
+              {/* Whose hours these are. Without it the grid reads as the
+                  reader's clock, and with the API on UTC and a reader in
+                  America/Los_Angeles the column marked 09:00 is their 02:00. */}
+              <text
+                x={LABEL_W}
+                y={11}
+                className="fill-muted-foreground text-xs"
+              >
+                {`hours in ${timezone ?? "…"}`}
+              </text>
             </svg>
           </div>
         )}

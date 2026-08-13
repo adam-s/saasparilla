@@ -469,6 +469,28 @@ async function run() {
     );
   }
 
+  // The rendered page must name the calendar its numbers are counted in, and
+  // name the SERVER's — a reader whose browser is in another zone otherwise has
+  // no way to tell a quiet evening from a day boundary they are not on. Read
+  // from the DOM and compared against the API rather than against a literal, so
+  // the check follows the deployment instead of pinning it to UTC.
+  {
+    const { page } = await openPage(context);
+    await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded" });
+    await settle(page);
+    // count() first: a MISSING element must record a failure, not throw a
+    // TimeoutError that aborts every check after this one.
+    const node = page.locator('[data-slot="analytics-timezone"]').first();
+    const shown = (await node.count()) > 0 ? await node.textContent() : null;
+    const { timezone } = await fetch(`${API}/metadata/features`).then((r) => r.json());
+    record(
+      "the sidebar names the timezone the numbers are counted in",
+      typeof timezone === "string" && timezone.length > 0 && (shown ?? "").includes(timezone),
+      `rendered ${JSON.stringify(shown)} against API ${timezone}`
+    );
+    await page.close();
+  }
+
   // --- script-time budget --------------------------------------------------
   // "Interactive" = every panel has its data and no skeleton is left. Measured
   // with CDP's cumulative ScriptDuration, which is what the budget names.

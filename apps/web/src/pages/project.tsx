@@ -23,7 +23,7 @@ export function ProjectPage() {
   const { projectId } = useParams()
   const [range] = useRange()
   const [rollup, setRollup] = useRollupMode()
-  const window = useDateWindow(range, new Date())
+  const window = useDateWindow(range)
   const projects = useProjects(rollup, window)
 
   if (projects.isPending) return <PanelSkeleton rows={6} />

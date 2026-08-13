@@ -2,9 +2,10 @@
 // project tree, and the ingest-freshness footer.
 import { LayoutDashboardIcon, ListIcon } from "lucide-react"
 import { Link, useLocation, useParams } from "react-router"
-import { useDateWindow, useProjects } from "@/api/hooks"
+import { useDateWindow, useFeatures, useProjects, useTimezoneError } from "@/api/hooks"
 import { pathOf } from "@/lib/project-tree"
 import { PanelError, PanelSkeleton } from "@/components/states"
+import { AnalyticsTimezone } from "@/components/shell/analytics-timezone"
 import { IngestStatus } from "@/components/shell/ingest-status"
 import { ProjectTree } from "@/components/shell/project-tree"
 import {
@@ -28,7 +29,9 @@ const NAV = [
 export function AppSidebar() {
   const [range] = useRange()
   const [rollup] = useRollupMode()
-  const window = useDateWindow(range, new Date())
+  const window = useDateWindow(range)
+  const features = useFeatures()
+  const tzError = useTimezoneError()
   const projects = useProjects(rollup, window)
   const location = useLocation()
   const { projectId } = useParams()
@@ -73,7 +76,11 @@ export function AppSidebar() {
       <SidebarContent>
         <SidebarGroup>
           <SidebarGroupLabel>Projects</SidebarGroupLabel>
-          {projects.isPending ? (
+          {tzError ? (
+            <div className="px-2">
+              <PanelError error={tzError} onRetry={features.refetch} />
+            </div>
+          ) : projects.isPending ? (
             <PanelSkeleton rows={4} className="px-2" />
           ) : projects.isError ? (
             <div className="px-2">
@@ -91,6 +98,7 @@ export function AppSidebar() {
 
       <SidebarFooter>
         <IngestStatus />
+        <AnalyticsTimezone />
       </SidebarFooter>
     </Sidebar>
   )

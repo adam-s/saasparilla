@@ -14,13 +14,13 @@ const TOP_N = 8
 
 export function TopTools({ filters }: { filters?: QueryFilter[] }) {
   const [range] = useRange()
-  const window = useDateWindow(range, new Date())
+  const window = useDateWindow(range)
   const slots = useSlots()
   const metrics = slots.ids(SLOT.panelTools, SLOT.panelToolErrors)
   const slotProblem = slotFailure(slots, metrics)
 
   const query = useMetrics(
-    metrics
+    metrics && window
       ? {
           metrics,
           groupBy: "tool",

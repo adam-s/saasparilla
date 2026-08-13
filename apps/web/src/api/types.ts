@@ -122,6 +122,10 @@ export interface SessionDetailResponse {
 export interface FeaturesResponse {
   llm: boolean
   llmProvider: string
+  /** The server's analytics timezone — the calendar every date this app sends
+   *  and every bucket label it receives is expressed in. Fetched before the
+   *  first query because a window cannot be computed without it. */
+  timezone: string
 }
 
 export interface IngestStatusResponse {

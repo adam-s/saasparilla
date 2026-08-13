@@ -2,10 +2,11 @@
 // Every filter is a URL param, so a filtered view is a shareable link.
 import { useEffect, useState } from "react"
 import { useSearchParams } from "react-router"
-import { useDateWindow, useMetrics } from "@/api/hooks"
+import { useDateWindow, useFeatures, useMetrics, useTimezoneError } from "@/api/hooks"
 import { SLOT, useSlots, valueOf } from "@/api/slots"
 import type { QueryFilter } from "@/api/types"
 import { SessionsTable } from "@/components/panels/sessions-table"
+import { PanelError, PanelSkeleton } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -26,7 +27,9 @@ const SEARCH_DEBOUNCE_MS = 300
 export function SessionsPage() {
   const [params, setParams] = useSearchParams()
   const [range] = useRange()
-  const window = useDateWindow(range, new Date())
+  const window = useDateWindow(range)
+  const features = useFeatures()
+  const tzError = useTimezoneError()
   const slots = useSlots()
 
   const shape = params.get("shape") ?? ""
@@ -68,7 +71,7 @@ export function SessionsPage() {
 
   const countMetric = slots.id(SLOT.kpiSessions)
   const count = useMetrics(
-    countMetric
+    countMetric && window
       ? {
           metrics: [countMetric],
           groupBy: null,
@@ -80,7 +83,7 @@ export function SessionsPage() {
 
   // Model options come from the data itself: whatever ran in this range.
   const models = useMetrics(
-    countMetric
+    countMetric && window
       ? {
           metrics: [countMetric],
           groupBy: "model",
@@ -101,6 +104,12 @@ export function SessionsPage() {
       },
       { replace: true }
     )
+
+  // The table and every filter above it are scoped to a window of days in the
+  // SERVER's calendar; nothing here is meaningful until that calendar is known
+  // — and once we know it is never coming, that is an error, not a skeleton.
+  if (tzError) return <PanelError error={tzError} onRetry={features.refetch} />
+  if (window === null) return <PanelSkeleton rows={10} />
 
   return (
     <>

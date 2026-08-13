@@ -114,6 +114,10 @@ function asSessionDetail(body: unknown): SessionDetailResponse {
 
 function asFeatures(body: unknown): FeaturesResponse {
   expect(isObject(body) && typeof body.llm === "boolean", "the llm feature flag")
+  // Guarded, not assumed: every date window this app sends is computed in this
+  // zone, so a server that stopped sending it must fail loudly here rather than
+  // let the app silently fall back to the browser's calendar.
+  expect(isObject(body) && typeof body.timezone === "string", "the analytics timezone")
   return body as FeaturesResponse
 }
 

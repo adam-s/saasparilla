@@ -31,7 +31,9 @@ function LocationProbe() {
 function renderPage() {
   stubApi({
     "/metadata/metrics": { body: CATALOG },
-    "/metadata/features": { body: { llm: false, llmProvider: "none" } },
+    // timezone is load-bearing, not decoration: the page parks until it
+    // knows which calendar its date window belongs to.
+    "/metadata/features": { body: { llm: false, llmProvider: "none", timezone: "UTC" } },
     "/sessions": { body: { sessions: [SESSION], nextCursor: null } },
     "/query": {
       body: {

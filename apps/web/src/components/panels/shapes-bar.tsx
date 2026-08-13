@@ -13,13 +13,13 @@ import { useRange, withRange } from "@/lib/url-state"
 export function ShapesBar({ filters }: { filters?: QueryFilter[] }) {
   const [range] = useRange()
   const navigate = useNavigate()
-  const window = useDateWindow(range, new Date())
+  const window = useDateWindow(range)
   const slots = useSlots()
   const metric = slots.id(SLOT.panelShapes)
   const slotProblem = slotFailure(slots, metric ? [metric] : null)
 
   const query = useMetrics(
-    metric
+    metric && window
       ? {
           metrics: [metric],
           groupBy: "shape",

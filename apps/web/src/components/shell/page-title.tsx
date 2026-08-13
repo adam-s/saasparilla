@@ -23,7 +23,7 @@ export function PageTitle() {
   const { projectId } = useParams()
   const [range] = useRange()
   const [rollup] = useRollupMode()
-  const window = useDateWindow(range, new Date())
+  const window = useDateWindow(range)
   const projects = useProjects(rollup, window)
 
   if (location.pathname === "/") return <Heading>Overview</Heading>

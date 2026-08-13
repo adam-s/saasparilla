@@ -7,7 +7,7 @@ import type {
   DateWindow,
   RangeKey,
 } from "./range"
-import { windowFor } from "./range"
+import { todayIn, windowFor } from "./range"
 import type { QueryRequest, RollupMode, SessionsParams } from "./types"
 
 const STALE = 30_000
@@ -28,10 +28,18 @@ export function useFeatures() {
   })
 }
 
-export function useProjects(mode: RollupMode, window: DateWindow) {
+/** Parks until the window exists — i.e. until the server's timezone is known,
+ *  since the window is a range of dates in that calendar. Callers already
+ *  render a skeleton on `isPending`, which is what an unresolved zone should
+ *  look like. */
+export function useProjects(mode: RollupMode, window: DateWindow | null) {
   return useQuery({
-    queryKey: ["projects", mode, window.start, window.end],
-    queryFn: () => api.projects(mode, window.start, window.end),
+    queryKey: ["projects", mode, window?.start, window?.end],
+    queryFn: () => {
+      if (window === null) throw new Error("useProjects ran with no date window")
+      return api.projects(mode, window.start, window.end)
+    },
+    enabled: window !== null,
     staleTime: STALE,
   })
 }
@@ -94,19 +102,60 @@ export function useIngestStatus(pollMs: number) {
   })
 }
 
+/** The server's analytics timezone. Every date this app sends is a calendar
+ *  date in THIS zone, not the browser's — see api/range.ts. `undefined` until
+ *  the flags land, which is why the window below is nullable. */
+export function useServerTimezone(): string | undefined {
+  return useFeatures().data?.timezone
+}
+
+/**
+ * The server's calendar could not be loaded — which is NOT the same as "not
+ * loaded yet". A panel that spins forever when the API is down is
+ * indistinguishable from a slow one, and ui-spec asserts zero skeletons in that
+ * state precisely because five dead panels once passed as "still loading".
+ */
+export function useTimezoneError(): Error | null {
+  const features = useFeatures()
+  return features.isError ? (features.error as Error) : null
+}
+
 /** Oldest session's date, for the "All" range. One row, cached for the session. */
 export function useEarliestDate(enabled: boolean) {
+  const timezone = useServerTimezone()
   return useQuery({
-    queryKey: ["earliest-session"],
+    queryKey: ["earliest-session", timezone],
     queryFn: () => api.sessions({ sort: "started_at", limit: 1 }),
-    enabled,
+    enabled: enabled && timezone !== undefined,
     staleTime: Infinity,
-    select: (r) => r.sessions[0]?.startedAt?.slice(0, 10),
+    // NOT `startedAt.slice(0, 10)`: startedAt is a UTC instant, so slicing it
+    // yields a UTC calendar date, which is a third calendar on top of the two
+    // we are reconciling. West of UTC that made "All" start the day AFTER the
+    // oldest session and quietly omit it.
+    select: (r) => {
+      const oldest = r.sessions[0]?.startedAt
+      return oldest === undefined || timezone === undefined
+        ? undefined
+        : todayIn(timezone, new Date(oldest))
+    },
   })
 }
 
-/** Resolves the URL range into dates; "All" waits for the earliest session. */
-export function useDateWindow(range: RangeKey, today: Date): DateWindow {
+/**
+ * Resolves the URL range into dates, in the SERVER's calendar.
+ *
+ * Null until the timezone is known (and, for "All", the earliest session):
+ * a window computed in the wrong calendar is not a smaller mistake than no
+ * window, and every caller already has the `x ? body : null` idiom for parking
+ * a query until its inputs exist.
+ */
+export function useDateWindow(range: RangeKey): DateWindow | null {
+  const timezone = useServerTimezone()
   const earliest = useEarliestDate(range === "all")
-  return windowFor(range, today, earliest.data)
+  if (timezone === undefined) return null
+  // `isSuccess`, not `data !== undefined`: a database with NO sessions resolves
+  // successfully with no date, and must fall through to windowFor's default
+  // rather than parking the dashboard forever on its empty state.
+  if (range === "all" && !earliest.isSuccess) return null
+  return windowFor(range, todayIn(timezone), earliest.data)
 }
