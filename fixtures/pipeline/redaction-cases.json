@@ -1,5 +1,5 @@
 {
-  "//": "Shared redaction contract. apps/api/src/ingest/redact.test.ts and services/scrubber/tests/test_parity.py replay these; the TS mirror and the real detect-secrets library must produce identical output and identical per-type counts. Regenerate with tools/pipeline-fixtures.ts, which runs BOTH implementations and refuses to write when they disagree.",
+  "//": "Shared redaction contract. apps/api/test/parity.test.ts and services/scrubber/tests/test_parity.py replay these; the TS mirror and the real detect-secrets library must produce identical output and identical per-type counts. Regenerate with tools/pipeline-fixtures.ts, which runs BOTH implementations and refuses to write when they disagree.",
   "cases": [
     {
       "name": "the flagship: an AWS key seeded into a session title",

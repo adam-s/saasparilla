@@ -24,7 +24,8 @@ scrape_configs:
           service: api
   # The scrubber runs IN the app compose project, so it is reachable by
   # service name on the shared network — no host-gateway hop needed. It
-  # exports only scrubber_redactions_total plus the python/process defaults;
+  # exports scrubber_redactions_total + pipeline_event_to_pg_seconds plus the
+  # python/process defaults;
   # consumer lag deliberately belongs to the API, which is still up when the
   # scrubber is the thing that died.
   - job_name: scrubber

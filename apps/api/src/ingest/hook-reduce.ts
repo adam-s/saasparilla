@@ -82,9 +82,31 @@ const camel = (eventName: string): string =>
  * coerced to scalars so no nested body can ride in on a structural field.
  */
 function scalar(value: unknown): string | number | boolean | null {
-  if (typeof value === "string") return stripNullBytes(value).slice(0, 512);
+  // Spread, not slice: JS slices UTF-16 code units and Python slices code
+  // points, so a string of astral emoji cut at 512 differed by half.
+  if (typeof value === "string") return [...stripNullBytes(value)].slice(0, 512).join("");
   if (typeof value === "number" || typeof value === "boolean") return value;
   return null; // objects and arrays are dropped, never serialized in
+}
+
+/** An id component: strings pass through, anything else is not an id. */
+const idPart = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/**
+ * ISO-8601 date-time, and ONLY that — the same grammar reduce.py enforces.
+ * `Date.parse` accepts far more (`2026/08/12`, `August 12, 2026`) and reads a
+ * zone-less string as LOCAL time, while Python reads it as UTC: two
+ * implementations that were only ever compared on well-formed fixtures.
+ * Anything outside the grammar is treated as absent, on both sides.
+ */
+const ISO_8601 = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?\d{2})?$/;
+
+export function parseTimestamp(value: unknown): number {
+  if (typeof value !== "string" || !ISO_8601.test(value)) return Number.NaN;
+  // No zone designator ⇒ UTC, matching reduce.py's tzinfo default. Without
+  // this the same string lands four hours apart on the two implementations.
+  const zoned = /(Z|[+-]\d{2}:?\d{2})$/.test(value) ? value : `${value.replace(" ", "T")}Z`;
+  return Date.parse(zoned);
 }
 
 /**
@@ -93,20 +115,24 @@ function scalar(value: unknown): string | number | boolean | null {
  * at-least-once and unordered, so nothing may depend on arrival order.
  */
 export function deriveInsertId(p: HookPayload): string | null {
-  const session = p.session_id ?? "";
+  // Non-string ids collapse to "" rather than being interpolated. A hook body
+  // is caller-supplied JSON, so `session_id: 0` is malformed, not a key — and
+  // JS and Python stringify falsy scalars differently ("false" vs "False"),
+  // which is how the two implementations drifted while the fixture passed.
+  const session = idPart(p.session_id);
   switch (p.hook_event_name) {
     case "PostToolUse":
       // Typed string, but a hook body is caller-supplied JSON: a numeric
       // tool_use_id would otherwise become a non-string idempotency key.
       return typeof p.tool_use_id === "string" && p.tool_use_id !== "" ? p.tool_use_id : null;
     case "Stop":
-      return `${session}:${p.prompt_id ?? ""}:stop`;
+      return `${session}:${idPart(p.prompt_id)}:stop`;
     case "UserPromptSubmit":
-      return `${p.prompt_id ?? ""}:prompt`;
+      return `${idPart(p.prompt_id)}:prompt`;
     case "SessionStart": {
       // no per-start id exists, so bucket by minute: a redelivered start
       // dedupes, a genuine restart a minute later does not
-      const ts = p.timestamp !== undefined ? Date.parse(p.timestamp) : Number.NaN;
+      const ts = parseTimestamp(p.timestamp);
       const minute = Number.isNaN(ts)
         ? "unknown"
         : new Date(Math.floor(ts / 60_000) * 60_000).toISOString();
@@ -124,8 +150,13 @@ export interface ReducedEvent {
   payload: Record<string, unknown>;
 }
 
-/** @returns null when the payload is JSON but not a hook shape we recognize. */
-export function reduceHookPayload(raw: HookPayload): ReducedEvent | null {
+/**
+ * @param now injected only so the shared fixture can pin the "no usable
+ *   timestamp" fallback; production always takes the default. Without it that
+ *   branch was the one path the cross-language fixture could not cover.
+ * @returns null when the payload is JSON but not a hook shape we recognize.
+ */
+export function reduceHookPayload(raw: HookPayload, now: Date = new Date()): ReducedEvent | null {
   const eventName = raw.hook_event_name;
   if (typeof eventName !== "string" || eventName === "") return null;
   const insertId = deriveInsertId(raw);
@@ -143,10 +174,8 @@ export function reduceHookPayload(raw: HookPayload): ReducedEvent | null {
     payload["transcript_file"] = parts[parts.length - 1];
   }
 
-  const occurredAt =
-    typeof raw.timestamp === "string" && !Number.isNaN(Date.parse(raw.timestamp))
-      ? new Date(raw.timestamp).toISOString()
-      : new Date().toISOString();
+  const parsed = parseTimestamp(raw.timestamp);
+  const occurredAt = Number.isNaN(parsed) ? now.toISOString() : new Date(parsed).toISOString();
 
   return { insertId, type: `hook.${camel(eventName)}`, occurredAt, payload };
 }

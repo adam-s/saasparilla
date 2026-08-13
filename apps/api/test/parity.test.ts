@@ -16,6 +16,11 @@ const fixture = <T>(name: string): T =>
     readFileSync(join(import.meta.dirname, "..", "..", "..", "fixtures", "pipeline", name), "utf8"),
   ) as T;
 
+/** Must equal tools/pipeline-fixtures.ts's NOW: the fallback cases were
+ * generated with it, and a different value here would compare a fixed
+ * expectation against this run's clock. */
+const NOW = new Date("2026-08-12T18:30:00.000Z");
+
 const reduction = fixture<{
   reduction: { name: string; input: Record<string, unknown>; expected: unknown }[];
   stripping: { name: string; input: Record<string, unknown>; expected: unknown }[];
@@ -27,7 +32,7 @@ const redaction = fixture<{
 
 describe("shared fixture — hook reduction", () => {
   it.each(reduction.reduction)("$name", (testCase) => {
-    expect(reduceHookPayload(testCase.input)).toEqual(testCase.expected);
+    expect(reduceHookPayload(testCase.input, NOW)).toEqual(testCase.expected);
   });
 });
 
@@ -46,6 +51,6 @@ describe("shared fixture — redaction", () => {
 });
 
 it("the fixtures are not empty — an empty file would pass every case above", () => {
-  expect(reduction.reduction.length + reduction.stripping.length).toBeGreaterThanOrEqual(11);
+  expect(reduction.reduction.length + reduction.stripping.length).toBeGreaterThanOrEqual(19);
   expect(redaction.cases.length).toBeGreaterThanOrEqual(13);
 });

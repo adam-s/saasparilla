@@ -20,6 +20,10 @@ interface RedactionFile {
   cases: { name: string; input: string; expected: string; counts: Record<string, number> }[];
   [key: string]: unknown;
 }
+/** Pins the "no usable timestamp" fallback on both sides; without it those
+ * cases differ by however long the two interpreters took to start. */
+const NOW = "2026-08-12T18:30:00.000Z";
+
 interface ReductionFile {
   reduction: { name: string; input: Record<string, unknown>; expected: unknown }[];
   stripping: { name: string; input: Record<string, unknown>; expected: unknown }[];
@@ -41,6 +45,7 @@ const python = JSON.parse(
       "python",
       join(root, "services", "scrubber", "tools", "dump_fixture_outputs.py"),
       fixtureDir,
+      NOW,
     ],
     { encoding: "utf8" },
   ),
@@ -82,7 +87,7 @@ redaction.cases.forEach((testCase, i) => {
 });
 
 reduction.reduction.forEach((testCase, i) => {
-  const ts = reduceHookPayload(testCase.input);
+  const ts = reduceHookPayload(testCase.input, new Date(NOW));
   if (agree(`reduction/${testCase.name}`, ts, python.reduction[i])) testCase.expected = ts;
 });
 

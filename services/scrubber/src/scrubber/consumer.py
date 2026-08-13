@@ -69,25 +69,45 @@ class ScrubberConsumer:
         return Producer({"bootstrap.servers": self.config.brokers, "enable.idempotence": True})
 
     # -- dead letters ----------------------------------------------------
-    def dead_letter(self, message: Message, reason: str) -> None:
+    def dead_letter(self, message: Message, reason: str) -> bool:
         """Provenance in headers, payload untouched: whoever debugs this needs
-        to know which offset it came from and what the bytes were."""
+        to know which offset it came from and what the bytes were.
+
+        @returns whether the DLT actually took it. The caller MUST NOT commit
+        on False: the offset is the only remaining copy, and committing it
+        would drop the message from both topics with nothing recording that it
+        existed — the one hole in "zero loss, at-least-once end to end".
+        """
         producer = self._producer or self._build_producer()
         self._producer = producer
-        producer.produce(
-            topic=self.config.dlt_topic,
-            key=message.key(),
-            value=message.value(),
-            headers=[
-                ("original_topic", (message.topic() or "").encode()),
-                ("original_partition", str(message.partition()).encode()),
-                ("original_offset", str(message.offset()).encode()),
-                ("error", reason[:500].encode()),
-            ],
-        )
-        producer.flush(10)
+        try:
+            producer.produce(
+                topic=self.config.dlt_topic,
+                key=message.key(),
+                value=message.value(),
+                headers=[
+                    ("original_topic", (message.topic() or "").encode()),
+                    ("original_partition", str(message.partition()).encode()),
+                    ("original_offset", str(message.offset()).encode()),
+                    ("error", reason[:500].encode()),
+                ],
+            )
+            # flush() returns messages STILL QUEUED after the timeout — a
+            # non-zero return is a failed delivery, not a slow one.
+            still_queued = producer.flush(10)
+        except (BufferError, KafkaException) as e:
+            log.warning("could not dead-letter offset %s: %s", message.offset(), e)
+            return False
+        if still_queued:
+            log.warning(
+                "dead-letter of offset %s did not land (%s still queued)",
+                message.offset(),
+                still_queued,
+            )
+            return False
         self.dead_lettered += 1
         log.warning("dead-lettered offset %s: %s", message.offset(), reason)
+        return True
 
     # -- the loop --------------------------------------------------------
     def handle(self, message: Message) -> Outcome:
@@ -95,7 +115,11 @@ class ScrubberConsumer:
         do with the offset, so this is the part a test can drive."""
         outcome = process(message.value(), self.store, received_at_ms(message))
         if outcome.verdict is Verdict.DEAD_LETTER:
-            self.dead_letter(message, outcome.error or "unclassified")
+            # A DLT that refused the message downgrades the verdict to RETRY:
+            # the message is still poison, but the broker is the thing that
+            # failed, and the offset must not advance past the only copy.
+            if not self.dead_letter(message, outcome.error or "unclassified"):
+                return Outcome(Verdict.RETRY, insert_id=outcome.insert_id, error=outcome.error)
         elif outcome.verdict is not Verdict.RETRY:
             # `processed` counts messages that reached the database. Dead
             # letters have their own counter and are NOT also counted here:

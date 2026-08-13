@@ -9,7 +9,7 @@ import type { Queue } from "bullmq";
 import { OUTBOX_QUEUE } from "../queues.ts";
 import { KafkaAdmin } from "./kafka.admin.ts";
 import { KafkaProducer } from "./kafka.producer.ts";
-import { OutboxService } from "./outbox.service.ts";
+import { describeFailure, OutboxService } from "./outbox.service.ts";
 import { parseTransport } from "./transport.ts";
 
 @Processor(OUTBOX_QUEUE)
@@ -29,9 +29,20 @@ export class OutboxRelayProcessor extends WorkerHost {
     // connect to a broker the test never started.
     if (parseTransport(this.config.get<string>("TRANSPORT")) === "direct")
       return { published: 0 };
-    const published = await this.outbox.relay();
-    if (published > 0) this.log.log(`relayed ${published} event(s) to Kafka`);
-    return { published };
+    try {
+      const published = await this.outbox.relay();
+      if (published > 0) this.log.log(`relayed ${published} event(s) to Kafka`);
+      return { published };
+    } catch (e) {
+      // Rethrown as a described Error so BullMQ's failedReason is readable:
+      // the failed queue is where bullmq_jobs_failed sends an operator, and a
+      // blank reason there is a dead end. Whatever rejects — the pool's
+      // connect (outside relay's own try), librdkafka's empty-message error
+      // objects — arrives here.
+      const failure = describeFailure(e);
+      this.log.warn(`outbox relay failed: ${failure.message}`);
+      throw failure;
+    }
   }
 }
 

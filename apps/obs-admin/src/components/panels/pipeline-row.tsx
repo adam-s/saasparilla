@@ -1,9 +1,9 @@
 // Section 3: the pipeline row — queues, Kafka, scrubber (05-obs-admin.md §3).
 //
-// Two of these three panels watch metrics no producer emits until M6. They
-// render their empty state rather than being hidden, because "the scrubber has
-// redacted nothing" and "the scrubber does not exist yet" are different
-// answers and the panel says which.
+// All three panels have live producers since M6. They render an empty state
+// rather than hiding, because "the scrubber has redacted nothing in this
+// window" and "no scrubber is answering" are different answers, and a hidden
+// panel gives neither.
 import { useInstant } from "@/prom/hooks"
 import { latestValue } from "@/prom/client"
 import { KAFKA_SERIES, QUEUE_FAILED, QUEUE_SERIES, SCRUBBER_QUERY } from "@/prom/queries"
@@ -56,7 +56,7 @@ function KafkaPanel() {
       series={KAFKA_SERIES}
       splitBy="topic"
       kind="step"
-      emptyText="No Kafka metrics yet — the pipeline lands in M6."
+      emptyText="No Kafka metrics in this window."
       tone={parked ? "destructive" : "default"}
       caption={
         parked ? "Poison messages parked — inspect before replaying." : undefined

@@ -52,14 +52,19 @@ class FakeMessage:
 
 
 class FakeProducer:
-    def __init__(self) -> None:
+    def __init__(self, still_queued: int = 0, raise_error: Exception | None = None) -> None:
         self.produced: list[dict[str, Any]] = []
+        self.still_queued = still_queued
+        self.raise_error = raise_error
 
     def produce(self, **kwargs: Any) -> None:
+        if self.raise_error is not None:
+            raise self.raise_error
         self.produced.append(kwargs)
 
-    def flush(self, _timeout: float) -> None:
-        return None
+    def flush(self, _timeout: float) -> int:
+        """confluent_kafka returns the number STILL QUEUED after the timeout."""
+        return self.still_queued
 
 
 class FakeStore:
@@ -77,9 +82,11 @@ class FakeStore:
         return None
 
 
-def build(store: FakeStore) -> tuple[ScrubberConsumer, FakeProducer]:
+def build(
+    store: FakeStore, producer: FakeProducer | None = None
+) -> tuple[ScrubberConsumer, FakeProducer]:
     consumer = ScrubberConsumer(Config(topic="usage-events"), store=store)  # type: ignore[arg-type]
-    producer = FakeProducer()
+    producer = producer or FakeProducer()
     consumer._producer = producer  # type: ignore[assignment]
     return consumer, producer
 
@@ -182,3 +189,19 @@ def test_rewind_seeks_a_topic_partition_not_the_message() -> None:
     seeked = spy.seeked[0]
     assert isinstance(seeked, TopicPartition)
     assert (seeked.topic, seeked.partition, seeked.offset) == ("usage-events", 2, 41)
+
+
+def test_a_dlt_that_refuses_the_message_does_not_advance_the_offset() -> None:
+    # The offset is the only remaining copy. Committing past a message the DLT
+    # never took would drop it from BOTH topics with nothing recording that it
+    # existed — the one hole in "zero loss, at-least-once end to end".
+    consumer, _ = build(FakeStore(), FakeProducer(still_queued=1))
+    outcome = consumer.handle(FakeMessage(b"<not json>"))
+    assert outcome.verdict is Verdict.RETRY
+    assert consumer.dead_lettered == 0
+
+
+def test_a_producer_that_raises_is_also_a_retry() -> None:
+    consumer, _ = build(FakeStore(), FakeProducer(raise_error=BufferError("queue full")))
+    assert consumer.handle(FakeMessage(b"<not json>")).verdict is Verdict.RETRY
+    assert consumer.dead_lettered == 0

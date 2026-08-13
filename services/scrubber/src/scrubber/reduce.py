@@ -7,9 +7,11 @@ Two functions, two jobs:
   arbitrary by contract, so this is a deny-list, not a keep-list — keep-listing
   them would delete the caller's data.
 * ``reduce_hook_payload`` is the full hook reduction (keep-list + scalar
-  coercion + derived idempotency key). The API applies it at intake so bodies
-  never touch Postgres at all; the scrubber owns the same rules so the topic
-  is enforced even for a producer that skipped them.
+  coercion + derived idempotency key). The API applies it at intake, so no
+  message on the topic needs it today — it exists as the port the shared
+  fixture holds the TS original to, and as the function a direct-to-topic
+  hook producer would call. It is NOT on the consume path (``pipeline.py``
+  calls ``strip_bodies``), so read it as a contract, not as live enforcement.
 
 fixtures/pipeline/reduction-cases.json is replayed by both implementations —
 that fixture, not this docstring, is what keeps them equal.
@@ -17,6 +19,7 @@ that fixture, not this docstring, is what keeps them equal.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -76,9 +79,8 @@ def _scalar(value: Any) -> str | int | float | bool | None:
     object's contents would be stored verbatim. Kept values are coerced to
     scalars so no nested body rides in on a structural field.
 
-    (The 512 cap counts characters here and UTF-16 code units in TS. Both cut
-    at the same place for every ASCII string, which is what hook fields are;
-    a shared fixture case would be the wrong place to explore the difference.)
+    Both sides cap at 512 CODE POINTS (TS spreads before slicing): slicing
+    UTF-16 units there cut a string of astral emoji at half this one's length.
     """
     if isinstance(value, bool):
         return value
@@ -89,18 +91,26 @@ def _scalar(value: Any) -> str | int | float | bool | None:
     return None
 
 
+def _id_part(value: Any) -> str:
+    """An id component: strings pass through, anything else is not an id."""
+    return value if isinstance(value, str) else ""
+
+
 def derive_insert_id(payload: dict[str, Any]) -> str | None:
     """Stable under redelivery, distinct per real occurrence. Delivery is
     at-least-once and unordered, so nothing may depend on arrival order."""
-    session = payload.get("session_id") or ""
+    # Strings only, on both sides: `or ""` treated 0 and False as absent while
+    # TS interpolated them, and the two languages spell falsy scalars
+    # differently ("false" vs "False") — drift the fixture never sampled.
+    session = _id_part(payload.get("session_id"))
     event = payload.get("hook_event_name")
     if event == "PostToolUse":
         tool_use_id = payload.get("tool_use_id")
         return tool_use_id if isinstance(tool_use_id, str) and tool_use_id != "" else None
     if event == "Stop":
-        return f"{session}:{payload.get('prompt_id') or ''}:stop"
+        return f"{session}:{_id_part(payload.get('prompt_id'))}:stop"
     if event == "UserPromptSubmit":
-        return f"{payload.get('prompt_id') or ''}:prompt"
+        return f"{_id_part(payload.get('prompt_id'))}:prompt"
     if event == "SessionStart":
         # No per-start id exists, so bucket by minute: a redelivered start
         # dedupes, a genuine restart a minute later does not.
@@ -109,15 +119,24 @@ def derive_insert_id(payload: dict[str, Any]) -> str | None:
     return None
 
 
+# ISO-8601 date-time and ONLY that — the same grammar hook-reduce.ts enforces.
+# fromisoformat alone is broader than it looks (it takes "20260812" and a bare
+# date), and Date.parse is broader still; pinning one grammar in both files is
+# what makes "the two implementations agree" mean anything off the fixture.
+ISO_8601 = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?\d{2})?$"
+)
+
+
 def _parse_iso(value: Any) -> datetime | None:
-    if not isinstance(value, str):
+    if not isinstance(value, str) or not ISO_8601.match(value):
         return None
     try:
-        # JS Date.parse accepts a trailing Z; fromisoformat wants +00:00 on
-        # Python < 3.11 and accepts Z since 3.11 — we pin 3.12.
         parsed = datetime.fromisoformat(value)
     except ValueError:
         return None
+    # No zone designator ⇒ UTC, matching the TS side. JS would otherwise read
+    # the same string as LOCAL time and land it hours away.
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 

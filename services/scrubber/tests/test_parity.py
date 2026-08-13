@@ -8,6 +8,7 @@ already agree, so a failure here means one side moved.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,9 @@ from scrubber.redact import redact_string
 from scrubber.reduce import reduce_hook_payload, strip_bodies
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "pipeline"
+# Must equal tools/pipeline-fixtures.ts's NOW — the "no usable timestamp"
+# cases were generated with it.
+NOW = datetime.fromisoformat("2026-08-12T18:30:00.000+00:00")
 
 REDACTION = json.loads((FIXTURES / "redaction-cases.json").read_text())["cases"]
 REDUCTION = json.loads((FIXTURES / "reduction-cases.json").read_text())
@@ -24,7 +28,7 @@ REDUCTION = json.loads((FIXTURES / "reduction-cases.json").read_text())
 def test_fixtures_are_not_empty() -> None:
     # An empty file would pass every parametrized case below.
     assert len(REDACTION) >= 13
-    assert len(REDUCTION["reduction"]) + len(REDUCTION["stripping"]) >= 11
+    assert len(REDUCTION["reduction"]) + len(REDUCTION["stripping"]) >= 19
 
 
 @pytest.mark.parametrize("case", REDACTION, ids=lambda c: c["name"])
@@ -36,7 +40,7 @@ def test_redaction(case: dict) -> None:
 
 @pytest.mark.parametrize("case", REDUCTION["reduction"], ids=lambda c: c["name"])
 def test_reduction(case: dict) -> None:
-    assert reduce_hook_payload(case["input"]) == case["expected"]
+    assert reduce_hook_payload(case["input"], NOW) == case["expected"]
 
 
 @pytest.mark.parametrize("case", REDUCTION["stripping"], ids=lambda c: c["name"])

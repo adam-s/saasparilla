@@ -2,7 +2,7 @@
 
 The patterns are detect-secrets' own regex plugins, taken from the installed
 library at import time rather than copied: a library bump changes our
-behaviour deliberately, and tests/test_patterns.py pins what we take.
+behaviour deliberately, and tests/test_redact.py pins what we take.
 
 Entropy-based plugins are excluded on purpose. They score context, so the TS
 mirror in apps/api (TRANSPORT=direct) could not be held to the same answer,

@@ -16,12 +16,16 @@
 //   6. poison         a bad message goes to the DLT and the partition flows on
 //   7. scrubber down  consumer lag rises on the API's /metrics, then clears
 //   8. postgres down  the consumer parks and redelivers; nothing dead-letters
-//   9. queues clean   every BullMQ failed queue is empty at the end
+//   9. catalog        every scrubber-owned catalog metric is on its /metrics
+//  10. queues clean   every BullMQ failed queue is empty at the end
 //
 // Usage: node scripts/pipeline-drills.mjs [--keep] [--verbose]
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ROOT, parseArgs, scrape, sum } from "./lib/obs.mjs";
+// The catalog is the source of truth for "every metric" — enumerated, never
+// hand-listed. Node strips the types on import.
+import { METRIC_CATALOG } from "../apps/api/src/common/metrics/catalog.ts";
 
 const args = parseArgs();
 const KEEP = args.has("keep");
@@ -129,6 +133,13 @@ const cleanOutageFailures = async () => {
        // logical db, and dropping it is exactly the M5 BullMQ bug
        const connection = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: null });
        const queue = new Queue("outbox-relay", { connection });
+       // Print each job's failedReason so the caller can prove it removed
+       // outage wreckage and not a genuine relay defect.
+       const failed = await queue.getFailed(0, 1000);
+       for (const job of failed)
+         console.log(
+           "REASON " + JSON.stringify({ reason: job.failedReason ?? "", attempts: job.attemptsMade }),
+         );
        const cleaned = await queue.clean(0, 1000, "failed");
        console.log(cleaned.length);
        await queue.close();
@@ -136,7 +147,29 @@ const cleanOutageFailures = async () => {
     ],
     { cwd: `${ROOT}/apps/api`, env: { ...process.env, REDIS_URL } },
   );
-  const cleaned = Number(result.out.trim().split("\n").pop() ?? 0);
+  const lines = result.out.trim().split("\n");
+  const reasons = lines
+    .filter((line) => line.startsWith("REASON "))
+    .map((line) => JSON.parse(line.slice(7)))
+    .map((job) => `${job.reason} (after ${job.attempts} attempts)`);
+  const cleaned = Number(lines[lines.length - 1] ?? 0);
+  // Only broker/connection failures are this drill's own wreckage. Anything
+  // else is a relay defect, and sweeping it away silently would be exactly
+  // the "weaken a check to go green" move the protocol forbids.
+  // Two ways to be unexplained: a reason that is not a connection failure, or
+  // no reason at all. A blank failedReason is a dead end for the operator
+  // bullmq_jobs_failed sends here, so describeFailure() guarantees text and
+  // this asserts the guarantee.
+  const unexplained = reasons.filter(
+    (reason) =>
+      /^\s*\(after/.test(reason) ||
+      !/broker|connect|transport|timed out|timeout|Local:|ECONNREFUSED|terminating/i.test(reason),
+  );
+  record(
+    `the ${cleaned} failed relay job(s) are all outage-induced`,
+    unexplained.length === 0,
+    unexplained.length === 0 ? reasons[0]?.slice(0, 80) ?? "none failed" : unexplained.join(" | "),
+  );
   if (cleaned > 0) log(`   cleaned ${cleaned} outage-induced failed relay job(s)`);
   return cleaned;
 };
@@ -463,9 +496,12 @@ async function drillPostgresDown() {
 
   await run("docker", ["compose", "stop", "postgres"]);
   await startScrubber();
-  // Long enough for several poll/retry cycles: with a bad rewind the loop
-  // raises on the first one and the consumer stops consuming for good.
-  await sleep(6_000);
+  // 12 s, not 6: long enough that the relay's 3 attempts (2 s exponential
+  // backoff) DETERMINISTICALLY exhaust, so the failed-queue assertions below
+  // are exercised every run instead of on a coin flip — and long enough for
+  // several consumer poll/retry cycles, where a bad rewind would crash the
+  // loop on the first one.
+  await sleep(12_000);
   const health = await fetch(`${SCRUBBER}/healthz`)
     .then((r) => r.json())
     .catch(() => ({ consuming: false }));
@@ -494,8 +530,37 @@ async function drillPostgresDown() {
   await cleanOutageFailures();
 }
 
+async function drillScrubberCatalog() {
+  log("drill 9 — every scrubber-owned catalog metric is on the scrubber's /metrics");
+  // 06-verification §Obs asks for the catalog "all present at /metrics (API
+  // AND scrubber both)"; catalog.test.ts only ever enumerated the API's half.
+  const owned = METRIC_CATALOG.filter((m) => m.owner === "scrubber" && m.status === "live");
+  const samples = await scrape(SCRUBBER);
+  const names = new Set(samples.map((s) => s.name));
+  const missing = owned.filter(
+    (m) => !["", "_count", "_sum", "_bucket"].some((suffix) => names.has(`${m.name}${suffix}`)),
+  );
+  record(
+    `all ${owned.length} scrubber-owned catalog metrics are exported`,
+    owned.length > 0 && missing.length === 0,
+    missing.length === 0 ? owned.map((m) => m.name).join(", ") : `missing: ${missing.map((m) => m.name).join(", ")}`,
+  );
+  // Labels too: a counter whose label set drifted answers a different question.
+  for (const metric of owned.filter((m) => m.labels.length > 0)) {
+    const series = samples.filter((s) => s.name.startsWith(metric.name));
+    const wrong = series.filter(
+      (s) => JSON.stringify(Object.keys(s.labels).sort()) !== JSON.stringify([...metric.labels].sort()),
+    );
+    record(
+      `${metric.name} carries exactly its documented labels (${metric.labels.join(", ")})`,
+      series.length > 0 && wrong.length === 0,
+      series.length === 0 ? "no series at all" : `${series.length} series, ${wrong.length} wrong`,
+    );
+  }
+}
+
 async function drillQueuesClean() {
-  log("drill 9 — the job spine is clean (outage-induced failures were cleaned by their drills)");
+  log("drill 10 — the job spine is clean (outage-induced failures were cleaned by their drills)");
   const samples = await scrape(API);
   const failed = samples.filter((s) => s.name === "bullmq_jobs_failed");
   const offenders = failed.filter((s) => s.value > 0).map((s) => `${s.labels.queue}=${s.value}`);
@@ -520,6 +585,7 @@ try {
   await drillPoison();
   await drillScrubberDown();
   await drillPostgresDown();
+  await drillScrubberCatalog();
   await drillQueuesClean();
 } catch (e) {
   record("the drills ran to completion", false, e.message);

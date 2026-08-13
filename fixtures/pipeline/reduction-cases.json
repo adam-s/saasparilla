@@ -1,5 +1,5 @@
 {
-  "//": "Shared reduction contract. apps/api/src/ingest/hook-reduce.test.ts and services/scrubber/tests/test_parity.py replay these. `reduction` cases go through the full hook reduction (keep-list + scalar coercion + derived insertId); `stripping` cases go through the body-field deny-list that runs over every event, hook or not. Regenerate with tools/pipeline-fixtures.ts, which runs BOTH implementations and refuses to write when they disagree.",
+  "//": "Shared reduction contract. apps/api/src/ingest/hook-reduce.test.ts and services/scrubber/tests/test_parity.py replay these. `reduction` cases go through the full hook reduction (keep-list + scalar coercion + derived insertId); `stripping` cases go through the body-field deny-list that runs over every event, hook or not. The divergence classes at the end were added after an M6 review fuzzed 15 inputs and found 7 mismatches the original 8 cases never sampled. Regenerate with tools/pipeline-fixtures.ts, which runs BOTH implementations and refuses to write when they disagree.",
   "reduction": [
     {
       "name": "PostToolUse keeps structure, drops both bodies",
@@ -145,6 +145,152 @@
         "timestamp": "2026-08-12T17:10:00.000Z"
       },
       "expected": null
+    },
+    {
+      "name": "a numeric session_id is not an id (JS interpolates, Python did not)",
+      "input": {
+        "hook_event_name": "Stop",
+        "session_id": 0,
+        "prompt_id": "p1",
+        "timestamp": "2026-08-12T17:00:00.000Z"
+      },
+      "expected": {
+        "insertId": ":p1:stop",
+        "type": "hook.stop",
+        "occurredAt": "2026-08-12T17:00:00.000Z",
+        "payload": {
+          "hook_event_name": "Stop",
+          "session_id": 0,
+          "prompt_id": "p1"
+        }
+      }
+    },
+    {
+      "name": "a false session_id is not an id either (\"false\" vs \"False\")",
+      "input": {
+        "hook_event_name": "Stop",
+        "session_id": false,
+        "prompt_id": "p1",
+        "timestamp": "2026-08-12T17:00:00.000Z"
+      },
+      "expected": {
+        "insertId": ":p1:stop",
+        "type": "hook.stop",
+        "occurredAt": "2026-08-12T17:00:00.000Z",
+        "payload": {
+          "hook_event_name": "Stop",
+          "session_id": false,
+          "prompt_id": "p1"
+        }
+      }
+    },
+    {
+      "name": "a numeric prompt_id is not an id",
+      "input": {
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "s",
+        "prompt_id": 0,
+        "timestamp": "2026-08-12T17:00:00.000Z"
+      },
+      "expected": {
+        "insertId": ":prompt",
+        "type": "hook.userPromptSubmit",
+        "occurredAt": "2026-08-12T17:00:00.000Z",
+        "payload": {
+          "hook_event_name": "UserPromptSubmit",
+          "session_id": "s",
+          "prompt_id": 0
+        }
+      }
+    },
+    {
+      "name": "a zone-less timestamp is UTC, never the builder's local time",
+      "input": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s",
+        "timestamp": "2026-08-12 17:00:00"
+      },
+      "expected": {
+        "insertId": "s:start:2026-08-12T17:00:00.000Z",
+        "type": "hook.sessionStart",
+        "occurredAt": "2026-08-12T17:00:00.000Z",
+        "payload": {
+          "hook_event_name": "SessionStart",
+          "session_id": "s"
+        }
+      }
+    },
+    {
+      "name": "a non-ISO timestamp is treated as absent by both",
+      "input": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s",
+        "timestamp": "2026/08/12"
+      },
+      "expected": {
+        "insertId": "s:start:unknown",
+        "type": "hook.sessionStart",
+        "occurredAt": "2026-08-12T18:30:00.000Z",
+        "payload": {
+          "hook_event_name": "SessionStart",
+          "session_id": "s"
+        }
+      }
+    },
+    {
+      "name": "prose is not a timestamp",
+      "input": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s",
+        "timestamp": "August 12, 2026 17:00:00"
+      },
+      "expected": {
+        "insertId": "s:start:unknown",
+        "type": "hook.sessionStart",
+        "occurredAt": "2026-08-12T18:30:00.000Z",
+        "payload": {
+          "hook_event_name": "SessionStart",
+          "session_id": "s"
+        }
+      }
+    },
+    {
+      "name": "an offset timestamp normalises to the same instant",
+      "input": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s",
+        "timestamp": "2026-08-12T13:00:00-04:00"
+      },
+      "expected": {
+        "insertId": "s:start:2026-08-12T17:00:00.000Z",
+        "type": "hook.sessionStart",
+        "occurredAt": "2026-08-12T17:00:00.000Z",
+        "payload": {
+          "hook_event_name": "SessionStart",
+          "session_id": "s"
+        }
+      }
+    },
+    {
+      "name": "the 512 cap counts code points, not UTF-16 units",
+      "input": {
+        "hook_event_name": "PostToolUse",
+        "session_id": "s",
+        "tool_use_id": "toolu_wide",
+        "cwd": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "timestamp": "2026-08-12T17:00:00.000Z"
+      },
+      "expected": {
+        "insertId": "toolu_wide",
+        "type": "hook.postToolUse",
+        "occurredAt": "2026-08-12T17:00:00.000Z",
+        "payload": {
+          "hook_event_name": "PostToolUse",
+          "session_id": "s",
+          "cwd": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+          "tool_use_id": "toolu_wide"
+        }
+      }
     }
   ],
   "stripping": [

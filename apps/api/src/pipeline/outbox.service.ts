@@ -128,8 +128,9 @@ export class OutboxService {
       return claimed.length;
     } catch (e) {
       await client.query("rollback").catch(() => undefined);
-      if (claimed.length > 0) await this.recordFailure(claimed, e as Error);
-      throw e;
+      const failure = describeFailure(e);
+      if (claimed.length > 0) await this.recordFailure(claimed, failure);
+      throw failure;
     } finally {
       client.release();
     }
@@ -167,4 +168,30 @@ export class OutboxService {
 export function messageKey(event: EventInput): string {
   const sessionId = event.payload["session_id"];
   return typeof sessionId === "string" && sessionId !== "" ? sessionId : event.insertId;
+}
+
+/**
+ * Guarantees the thrown error carries a READABLE message.
+ *
+ * librdkafka surfaces some failures as objects whose `message` is empty and
+ * whose detail lives in `code`/`errno`/`origin` — BullMQ then stores a blank
+ * `failedReason`, and the failed queue (the first place an operator looks,
+ * and what `bullmq_jobs_failed` points them to) says only that something
+ * failed. A drill that classifies failures by reason found this: two jobs
+ * with nothing to classify.
+ */
+export function describeFailure(error: unknown): Error {
+  if (error instanceof Error && error.message !== "") return error;
+  const detail =
+    error instanceof Error || (typeof error === "object" && error !== null)
+      ? Object.entries(error as Record<string, unknown>)
+          .filter(([, value]) => value !== undefined && value !== null && value !== "")
+          .map(([key, value]) => `${key}=${String(value)}`)
+          .join(" ")
+      : String(error);
+  const described = new Error(
+    `outbox relay failed with no message: ${detail === "" ? "no detail on the error object" : detail}`,
+  );
+  if (error instanceof Error && error.stack !== undefined) described.stack = error.stack;
+  return described;
 }

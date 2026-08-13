@@ -38,15 +38,15 @@ last two `pending` budget rows become real PromQL.
 
 ## verifiers (at HEAD)
 
-- `pnpm check`: typecheck + lint + 216 api / 47 web / 121 core / 42
-  obs-admin tests + 56 scrubber pytest + ruff (check and format) + web &
+- `pnpm check`: typecheck + lint + 229 api / 47 web / 121 core / 42
+  obs-admin tests + 66 scrubber pytest + ruff (check and format) + web &
   obs-admin builds + metric-id grep + scripts:syntax. Exit 0.
-- `node scripts/pipeline-drills.mjs`: 27/27, exit 0.
+- `node scripts/pipeline-drills.mjs`: 31/31, exit 0.
 - `pnpm obs:acceptance`: 6/6, exit 0 — including "every Prometheus target is
   up again — api=up, scrubber=up".
 - `pnpm ui-spec` (run inside obs-acceptance, obs stack down): 48/48.
 - `node --experimental-strip-types tools/pipeline-fixtures.ts`: 13 redaction
-  + 8 reduction + 3 stripping cases, both implementations agree.
+  + 16 reduction + 3 stripping cases, both implementations agree.
 
 ## the pipeline acceptance block, clause by clause
 
@@ -87,11 +87,12 @@ last two `pending` budget rows become real PromQL.
    by `tools/pipeline-fixtures.ts`, which runs BOTH implementations and
    refuses to write when they disagree (seen red: 9 cases, exit 1). Both
    sides replay it: `apps/api/test/parity.test.ts` and
-   `services/scrubber/tests/test_parity.py`, 24 cases each.
+   `services/scrubber/tests/test_parity.py`, 32 cases each — including the
+   eight divergence classes the adversarial review found by fuzzing (below).
 7. **"after the demo script, every BullMQ failed queue is empty"** — drill
-   9, enumerated from the `bullmq_jobs_failed` series rather than a named
+   10, enumerated from the `bullmq_jobs_failed` series rather than a named
    queue, and it fails if there are no series at all.
-8. **"Scrubber pytest suite green"** — 56 tests, ruff check + ruff format
+8. **"Scrubber pytest suite green"** — 66 tests, ruff check + ruff format
    clean, wired into `pnpm check` via `pnpm scrubber:check`.
 
 Beyond the block, drill 8 stops POSTGRES: the consumer parks and redelivers
@@ -154,7 +155,62 @@ migration that no test could (every test migrates its own database), and the
 drills stop the SHARED broker and Postgres, so a dev API left running
 against them will fail relay jobs for the duration of a drill run.
 
-## what the review round caught
+## what the FRESH-CONTEXT adversarial review caught (verdict: FLIP)
+
+A fresh-context Opus reviewer read the diff against the acceptance block,
+re-ran every verifier itself, and probed the live stack. Verdict FLIP, zero
+blockers — but one major and six minors, and the major refuted a claim this
+file made. All were verified independently before being fixed.
+
+MAJOR — "the TS and Python reduction implementations agree" was true of the
+fixture and false in general. The reviewer fuzzed 15 inputs through both
+implementations and got 7 mismatches the 8 hand-written cases never
+sampled: `??` vs `or` (JS interpolated `session_id: 0` and `false` into a
+key where Python read them as absent, and the two languages spell falsy
+scalars differently — "false" vs "False"); `Date.parse` vs
+`fromisoformat` (JS took `2026/08/12` and prose, and read a zone-less
+string as LOCAL time where Python read UTC — a four-hour divergence); and
+the 512-char cap counting UTF-16 units in TS and code points in Python.
+Confirmed each by hand before fixing. Both sides now pin ONE grammar: ids
+are strings or nothing, timestamps are ISO-8601 or absent, the cap counts
+code points. The eight divergence classes are fixture cases now (8 → 16
+reduction cases), and the fallback path they exposed — "no usable
+timestamp" — is testable at all for the first time, because both
+implementations take an injected `now`. Regenerating went red on exactly
+those cases before the fix and clean after.
+
+Not a defect, worth recording: the divergence was unreachable in
+production (`reduce_hook_payload` is not on the consume path — the API
+reduces at intake). The reviewer said so plainly rather than inflating it,
+and the honest reading is that the fixture was too narrow to police the
+contract it claimed to police.
+
+MINORS, all fixed: a DLT produce whose flush failed still committed the
+offset — the one path that could drop a message from both topics with no
+counter moving (now downgrades to RETRY, two tests, seen red); nothing
+enumerated the SCRUBBER's half of the metric catalog (drill 9 does now,
+enumerated from METRIC_CATALOG, labels included, seen red by renaming a
+metric); the outage cleanup was a blanket `clean(failed)` that would have
+swept a genuine relay defect along with the wreckage (it now asserts every
+cleaned job's reason is a connection failure); "arrives in M6" copy still
+shipped in the rendered obs-admin pipeline row; five committed
+number/reference drifts (BUILDLOG counts, SCRATCH counts, a fixture header
+naming the wrong replayer, redact.py citing a test that never existed,
+prometheus.yml under-describing what the scrubber exports); and the DLT
+inherited the cluster's default retention while the main topic was capped
+at 7 days — a poison message is parked verbatim, so an unredacted secret
+could sit there indefinitely (now capped to match, applied to the live
+topic and documented in compose).
+
+Fixing the cleanup check surfaced one more real defect the reviewer had not
+seen: two failed relay jobs carried an EMPTY `failedReason` — a dead end
+for the operator `bullmq_jobs_failed` sends to the failed queue. The relay
+now describes any message-less rejection (`describeFailure`, 5 unit tests),
+and drill 8's outage was lengthened to 12 s so retries deterministically
+exhaust and the assertion runs every time rather than on a coin flip: 14
+failed jobs, every reason readable ("Connection terminated unexpectedly").
+
+## what the self-review round caught (before the reviewer)
 
 A self-review pass over the diff (the fresh-context reviewer the protocol
 asks for was not run — this session was instructed not to spawn subagents,
@@ -193,10 +249,13 @@ wreckage after asserting recovery, so drill 9 deterministically asserts
 the clause's steady state: zero UNEXPLAINED failures. Re-run proved both
 sides: 2 jobs cleaned per outage drill, 27/27.
 
-Final runs at HEAD (refreshed immediately before the review spawn, per
-protocol): `pnpm check` exit 0 (216 api / 47 web / 121 core / 42
-obs-admin / 56 scrubber), `pnpm pipeline:drills` 27/27 exit 0,
-`pnpm obs:acceptance` 6/6 exit 0 (api=up, scrubber=up; ui-spec 48/48
-inside it) — API on :3001 and the scrubber container both rebuilt from
-this HEAD first. Per-drill numbers above are from the recorded evidence
-runs; every check re-verified PASS at HEAD.
+Final runs at HEAD, AFTER the review round's fixes: `pnpm check` exit 0
+(229 api / 47 web / 121 core / 42 obs-admin / 66 scrubber pytest),
+`pnpm pipeline:drills` 31/31 exit 0, `pnpm obs:acceptance` 6/6 exit 0
+(api=up, scrubber=up; ui-spec 48/48 inside it) — API on :3001 and the
+scrubber container both rebuilt from this HEAD first. Per-drill timings
+above are from the recorded evidence runs; every check re-verified PASS.
+
+Test counts across the milestone: 168 → 229 api, 0 → 66 scrubber, drills
+0 → 31. The last 13 api tests and 10 scrubber tests are review-round
+work — each pinning something a review found, not padding.

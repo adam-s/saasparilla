@@ -42,6 +42,11 @@ services:
   # Topics are created here, not by the app: partition count is an infra
   # decision (raising it later re-shuffles key→partition for live keys), and
   # an app that creates its own topics hides that from review.
+  #
+  # The DLT gets the SAME 7-day retention as the main topic, deliberately: a
+  # dead letter is parked verbatim (original bytes, so a replay is faithful),
+  # which means a message rejected BEFORE inspection can hold an unredacted
+  # secret. Inheriting the cluster default would have kept it indefinitely.
   redpanda-init:
     image: redpandadata/redpanda:v26.2.1
     depends_on:
@@ -51,7 +56,7 @@ services:
     command:
       - >
         rpk topic create usage-events -p 3 -r 1 -c retention.ms=604800000 -X brokers=redpanda:9092;
-        rpk topic create usage-events.dlt -p 1 -r 1 -X brokers=redpanda:9092;
+        rpk topic create usage-events.dlt -p 1 -r 1 -c retention.ms=604800000 -X brokers=redpanda:9092;
         rpk topic list -X brokers=redpanda:9092
 
   # The privacy enforcement point, in the stack rather than on the host: the
