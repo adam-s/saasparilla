@@ -82,7 +82,13 @@ beforeAll(async () => {
     redisDb: 8,
     // The scheduler must not register a weekly job in a test Redis, and the
     // provider is pinned so nothing here can reach a real model.
-    env: { DIGEST_ENABLED: "false", LLM_PROVIDER: "none" },
+    // TZ pinned like every other M8 suite. The digest resolves its week in the
+    // ANALYTICS zone (correctly — a Niue-hosted server really should report a
+    // different week), so a fixture anchored to AS_OF only has one right answer
+    // once the calendar is fixed. Unpinned, this suite failed 7 tests under
+    // Pacific/Niue — found by the gate review, which ran the tz-matrix at the
+    // api workspace that the evidence run had skipped.
+    env: { DIGEST_ENABLED: "false", LLM_PROVIDER: "none", TZ: "UTC" },
     seed,
   }));
   queries = app.get(QueryService);

@@ -117,6 +117,41 @@ describe("GET /metadata/features", () => {
     expect(response.body).toEqual({ llm: true, llmProvider: "claude-cli", timezone: "UTC" });
   });
 
+  it("reports anthropic-api as LIVE when a key is present — the third state", async () => {
+    // The gate line says "all three provider states". Until now the suite
+    // asserted claude-cli/true and none/false twice: anthropic-api with no key
+    // resolves to `none`, so it demonstrated the DEGRADE path, not the third
+    // state. anthropic-api.provider.ts's own header says the adapter exists so
+    // the three states "are real rather than two states and a flag that lies",
+    // and this was the one that was not checked.
+    //
+    // The key is fake and no call is made: `fromEnv()` only constructs a
+    // client, so this boots a live-looking provider without reaching the network
+    // — which is also why it cannot spend against the plan budget.
+    const third = await bootTestApp({
+      database: "saasparilla_llm_e2e_key",
+      redisDb: 9,
+      env: {
+        LLM_PROVIDER: "anthropic-api",
+        ANTHROPIC_API_KEY: "sk-ant-not-a-real-key-for-boot-only",
+        TZ: "UTC",
+      },
+    });
+    try {
+      const response = await request(third.app.getHttpServer())
+        .get("/metadata/features")
+        .expect(200);
+      expect(response.body).toEqual({
+        llm: true,
+        llmProvider: "anthropic-api",
+        timezone: "UTC",
+      });
+    } finally {
+      await third.app.close();
+      await third.pool.end();
+    }
+  });
+
   it("degrades to none when the named provider cannot be initialised", async () => {
     // The third state, over real HTTP: anthropic-api asked for, no key
     // present. Booting must SUCCEED with the feature off — an API that

@@ -28,6 +28,23 @@ describe("resolveAnalyticsTimezone", () => {
     expect(resolveAnalyticsTimezone({ ANALYTICS_TZ: "", TZ: "Asia/Tokyo" })).toBe("Asia/Tokyo");
   });
 
+  it("is what bootstrap calls, so a bad zone stops the process deliberately", async () => {
+    // Not an incidental throw from whichever module happens to read the zone
+    // first. Until now the failure came from McpService.onModuleInit, which has
+    // nothing to do with configuration and would stop happening the moment MCP
+    // was removed — the DECISIONS claim "throws at STARTUP" was true by luck.
+    // configureApp now calls this by name, and the behaviour is pinned here.
+    const original = process.env["ANALYTICS_TZ"];
+    process.env["ANALYTICS_TZ"] = "Nope/Nowhere";
+    try {
+      const { configureApp } = await import("../bootstrap.ts");
+      expect(() => configureApp({} as never)).toThrow(TimezoneConfigError);
+    } finally {
+      if (original === undefined) delete process.env["ANALYTICS_TZ"];
+      else process.env["ANALYTICS_TZ"] = original;
+    }
+  });
+
   it("throws on a zone that does not exist, naming the setting", () => {
     // At startup, not at query time: reaching Postgres with a bad zone fails
     // every request with a database error that names neither the env var nor

@@ -7,9 +7,17 @@ import { ApiErrorFilter } from "./common/errors.ts";
 import { MAX_BODY_BYTES } from "./common/limits.ts";
 import { MediaTypeGuard } from "./common/media-type.guard.ts";
 import { httpMetricsMiddleware } from "./common/metrics/http-metrics.middleware.ts";
+import { resolveAnalyticsTimezone } from "./query/timezone.ts";
 import { setupSwagger } from "./swagger.ts";
 
 export function configureApp(app: INestApplication): void {
+  // Fail on a bad zone HERE, deliberately. It already failed at startup, but
+  // only by accident: McpService reads the timezone in onModuleInit, so the
+  // throw came from a module that has nothing to do with configuration and
+  // would stop happening the moment MCP was removed or made lazy. Every bucket
+  // boundary in the product is computed in this value; a process that cannot
+  // resolve it should not serve.
+  resolveAnalyticsTimezone(process.env);
   // First in the chain: a request rejected by the body parser or a guard is
   // still a request, and the RED metrics that skip failures are the ones that
   // look healthiest during an outage.

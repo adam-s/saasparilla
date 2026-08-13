@@ -98,9 +98,25 @@ for (const zone of zones) {
     console.log(`PASS  ${zone}`);
     continue;
   }
-  newFailures += introduced.length;
-  console.log(`FAIL  ${zone} — ${introduced.length} test(s) the baseline passed`);
-  for (const name of introduced) console.log(`        ${name}`);
+
+  // Confirm before reporting. A flaky test looks exactly like a
+  // timezone-dependent one from a single run, and this repo has a known
+  // intermittent (pipeline.e2e's relay) that produced a false FAIL here on its
+  // first outing. Only a failure that reproduces in a second run of the same
+  // zone is evidence; the rest is noise that would train a reader to ignore
+  // this output.
+  console.log(`....  ${zone} — ${introduced.length} new failure(s), confirming`);
+  const second = run(zone);
+  const confirmed = introduced.filter((name) => second.failures.has(name));
+  const flaky = introduced.filter((name) => !second.failures.has(name));
+  for (const name of flaky) console.log(`FLAKE ${zone} — did not reproduce: ${name}`);
+  if (confirmed.length === 0) {
+    console.log(`PASS  ${zone} (all new failures were flakes)`);
+    continue;
+  }
+  newFailures += confirmed.length;
+  console.log(`FAIL  ${zone} — ${confirmed.length} test(s) the baseline passed, reproduced twice`);
+  for (const name of confirmed) console.log(`        ${name}`);
 }
 
 console.log(

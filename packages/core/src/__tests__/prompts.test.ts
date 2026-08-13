@@ -154,6 +154,34 @@ describe("prompt versions", () => {
     expect(DIGEST_PROMPT_VERSION).toBe("digest@4");
     expect(ASK_PROMPT_VERSION).toBe("ask@1");
   });
+
+  it("pin the RENDERED TEXT, not just the number beside it", () => {
+    // The assertion above cannot do what the file header claims. It pins the
+    // version, so it fires when somebody bumps — and stays green when somebody
+    // edits a sentence and does not. Every phrase-level `toContain` above has
+    // the same hole: it covers the phrases it names and nothing else.
+    //
+    // A hash closes it. Edit any character of the rendered prompt and this
+    // fails; the fix is to bump the version and update the digest here, in one
+    // diff, which is exactly the discipline `llm_calls.prompt_version` depends
+    // on. Nothing else in the repo asserts what was actually sent to a model.
+    // FNV-1a, hand-written: core carries no @types/node, and this needs only
+    // to change when the text does — not to resist an adversary.
+    const sha = (text: string): string => {
+      let hash = 0x811c9dc5;
+      for (let i = 0; i < text.length; i += 1) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+      }
+      return hash.toString(16).padStart(8, "0");
+    };
+    expect(`${DIGEST_PROMPT_VERSION} ${sha(digestPrompt(INPUT))}`).toBe(
+      "digest@4 c1352770",
+    );
+    expect(`${ASK_PROMPT_VERSION} ${sha(askQueryPrompt("how many sessions?", CATALOG, "2026-08-13"))}`).toBe(
+      "ask@1 cb39eb2e",
+    );
+  });
 });
 
 describe("the digest prompt names its calendar", () => {

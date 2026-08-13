@@ -4,8 +4,9 @@
 // ends. The stateful mode exists to keep server-initiated SSE streams alive
 // across requests, and nothing here pushes — every tool answers and is done. A
 // session map would be state to expire, leak, and reason about for no gain.
-import { All, Controller, Req, Res } from "@nestjs/common";
+import { All, Controller, Req, Res, UseGuards } from "@nestjs/common";
 import { ApiExcludeController } from "@nestjs/swagger";
+import { RateLimitGuard } from "../common/rate-limit.guard.ts";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Request, Response } from "express";
 import { McpService } from "./mcp.service.ts";
@@ -13,6 +14,13 @@ import { McpService } from "./mcp.service.ts";
 // @ApiExcludeController: /mcp speaks JSON-RPC, not the REST envelope 03-api.md
 // documents, and the e2e asserts the OpenAPI spec lists every REST path — a
 // JSON-RPC endpoint described as one would be a lie in both directions.
+// 03-api.md's endpoint table marks /mcp rate-limited. It was not, and that is
+// not a cosmetic gap: `regenerate_digest` is the one write verb, it enqueues a
+// job that makes a live plan-billed model call, and unguarded it had no per-IP
+// bound at all. The rate-limit guard's own header says an endpoint outside it
+// is "visibly outside it rather than silently exempted by a deny-list" — /mcp
+// was exactly that silent exemption.
+@UseGuards(RateLimitGuard)
 @ApiExcludeController()
 @Controller("mcp")
 export class McpController {
