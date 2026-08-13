@@ -313,9 +313,16 @@ for (const name of names) {
     }),
     totalRequests: delta(before, after, "http_requests_total", { status: ".*" }),
     rateLimited: delta(before, after, "rate_limited_total"),
-    // Worst 250 ms window observed DURING the run, not the idle window after
-    // it (see sampleDuringRun) — the post-run scrape reads 11 ms regardless.
-    eventLoopLagP99Ms: lagMaxMs,
+    // Worst window observed DURING the run, not the idle window after it (see
+    // sampleDuringRun) — the post-run scrape alone reads 11 ms regardless. The
+    // `after` scrape is folded in because it owns the last partial window,
+    // which no sample covers; a stall landing there would otherwise be
+    // invisible here while the board's max_over_time still sees it.
+    eventLoopLagP99Ms: (() => {
+      const tail = ms(gauge(after, "nodejs_eventloop_lag_max_seconds"));
+      if (lagMaxMs === null) return tail;
+      return tail === null ? lagMaxMs : Math.max(lagMaxMs, tail);
+    })(),
     eventLoopLagSamples: lagSamples,
     poolWaitingMax,
     cacheHits: delta(before, after, "query_cache_hits_total"),

@@ -24,7 +24,13 @@ export function parseMetrics(text) {
   const samples = [];
   for (const line of text.split("\n")) {
     if (line === "" || line.startsWith("#")) continue;
-    const match = /^([a-zA-Z_:][\w:]*)(\{(.*)\})?\s+(-?[\d.eE+]+|NaN|[+-]?Inf)$/.exec(line);
+    // The value pattern spells out scientific notation because the obvious
+    // character class omits the exponent's minus sign: prom-client reports an
+    // idle event loop as `5.11e-7`, and that line then matched nothing and was
+    // dropped in silence — a sample that never arrives looks exactly like a
+    // metric that isn't there.
+    const NUMBER = "-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?|NaN|[+-]?Inf";
+    const match = new RegExp(`^([a-zA-Z_:][\\w:]*)(\\{(.*)\\})?\\s+(${NUMBER})$`).exec(line);
     if (match === null) continue;
     const labels = {};
     for (const pair of match[3]?.match(/(\w+)="((?:[^"\\]|\\.)*)"/g) ?? []) {
@@ -82,7 +88,16 @@ export function windowQuantile(before, after, name, q, match = {}) {
     counts.set(sample.labels.le, counts.get(sample.labels.le) - sample.value);
   }
 
-  const buckets = [...counts].map(([le, count]) => ({ le: Number(le), count }));
+  // `Number("+Inf")` is NaN, not Infinity — the overflow bucket then sorts
+  // wherever a NaN comparison leaves it. It works out only because
+  // prom-client emits +Inf last; fed the same buckets in another order, a p95
+  // over a histogram with 10% of observations past the top finite bound
+  // returned 0 instead of that bound. Understating latency is the direction
+  // that turns a breached budget green, so the parse is explicit.
+  const buckets = [...counts].map(([le, count]) => ({
+    le: le === "+Inf" ? Infinity : Number(le),
+    count,
+  }));
   return histogramQuantile(buckets, q);
 }
 

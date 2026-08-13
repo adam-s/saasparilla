@@ -61,7 +61,13 @@ export const METRIC_CATALOG: CatalogEntry[] = [
     labels: [],
     owner: "api",
     status: "live",
-    alias: ["nodejs_eventloop_lag_p99_seconds"],
+    // _max_seconds earns its place next to _p99_seconds: it is what
+    // node.eventloop_lag.p99_ms is actually asserted and charted from, because
+    // the p99 of a per-scrape window hides a stall under load (DECISIONS
+    // 2026-08-12 M5 review). Listed so the enumeration covers it — otherwise
+    // prom-client dropping it would make the budget row read "no data" and
+    // quietly leave the denominator of "N of M passing".
+    alias: ["nodejs_eventloop_lag_p99_seconds", "nodejs_eventloop_lag_max_seconds"],
   },
 ];
 

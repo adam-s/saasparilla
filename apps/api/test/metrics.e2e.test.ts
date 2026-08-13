@@ -79,6 +79,18 @@ describe("GET /metrics", () => {
       );
   });
 
+  it("exposes every ALIAS too — a dashboard may watch the sibling series", async () => {
+    // A budget or panel querying an alias breaks exactly as badly as one
+    // querying a missing metric, and more quietly: the row reads "no data"
+    // and drops out of the board's "N of M passing" denominator rather than
+    // going red. node.eventloop_lag.p99_ms is asserted from one of these.
+    const { text } = await scrape();
+    const aliases = liveApiMetrics().flatMap((entry) => entry.alias ?? []);
+    expect(aliases.length, "no aliases to check — this test would be vacuous").toBeGreaterThan(0);
+    for (const alias of aliases)
+      expect(text, `alias ${alias} missing from /metrics`).toContain(`# TYPE ${alias} `);
+  });
+
   it("is not rate limited — a 15 s scrape must never be throttled", async () => {
     for (let i = 0; i < 10; i++) expect((await http().get("/metrics")).status).toBe(200);
   });

@@ -33,14 +33,15 @@ Every command each skill names was run green before commit.
 
 ## verifiers (at HEAD)
 
-- `pnpm check`: typecheck + lint + 163 api / 47 web / 121 core / 30
-  obs-admin tests + web & obs-admin builds + metric-id grep. Exit 0.
+- `pnpm check`: typecheck + lint + 168 api / 47 web / 121 core / 34
+  obs-admin tests + web & obs-admin builds + metric-id grep + a new
+  `scripts:syntax` gate. Exit 0.
 - `pnpm ui-spec` (production preview + live API): 43/43, exit 0.
 - `pnpm obs:acceptance`: 6/6, exit 0.
 - `node scripts/stress.mjs --scenario all --duration 8`: 32/32, exit 0
   across read-heavy, cold-heavy, ingest-heavy, mixed, rate-limit-storm.
 - `pnpm --filter api test src/common/metrics`: 15/15.
-- `pnpm --filter api test test/metrics.e2e.test.ts`: 12/12.
+- `pnpm --filter api test test/metrics.e2e.test.ts`: 13/13.
 
 ## obs acceptance (06-verification.md §Obs)
 
@@ -71,21 +72,23 @@ Each budget's PromQL was extracted from `budget-queries.ts` and run
 straight against :9090, then compared with the rendered board at :5174
 (Playwright read, 0 console errors). They agree row for row:
 
-  budget                          board      direct     verdict
-  api.query.warm.p95_ms           0.48 ms    0.4750     PASS
-  api.query.cold.p95_ms           24 ms      24.02      PASS
-  api.events.p99_ms               4.38 ms    4.375      PASS
-  api.error_rate_5xx              0%         0          PASS
-  node.eventloop_lag.p99_ms       41 ms      41.09      PASS
-  pg.pool.waiting.max             0          0          PASS
-  queues.failed.max               0          0          PASS
-  ingest.lag.max_s                249.58 s   249.6      FAIL (logged)
-  web.dom_nodes.scale_50_to_5k    –          offline    n/a (ui-spec)
-  web.script_ms.overview_1k       –          offline    n/a (ui-spec)
-  pipeline.event_to_pg.p95_s      –          pending    n/a (M6)
-  kafka.consumer_lag.max          –          pending    n/a (M6)
+  budget                             board      direct     verdict
+  api.query.warm.p95_ms              0.48 ms    0.4750     PASS
+  api.query.cold.p95_ms              9.78 ms    9.784      PASS
+  api.events.p99_ms                  1.45 ms    1.446      PASS
+  api.error_rate_5xx                 0%         0          PASS
+  node.eventloop_lag.p99_ms          38 ms      37.72      PASS
+  pg.pool.waiting.max                0          0          PASS
+  queues.failed.max                  0          0          PASS
+  ingest.lag.max_s                   249.58 s   249.6      FAIL (logged)
+  web.dom_nodes.scale_50_to_5k       –          offline    n/a (ui-spec)
+  web.script_ms.overview_1k_sessions –          offline    n/a (ui-spec)
+  pipeline.event_to_pg.p95_s         –          pending    n/a (M6)
+  kafka.consumer_lag.max             –          pending    n/a (M6)
 
-Board header: "7 of 8 passing" — matching the 7/8 measured directly.
+Board header: "7 of 8 passing" — matching the 7/8 measured directly. The
+error-rate row was read with 11 × /ask 503 LLM_UNAVAILABLE live in the
+window, so its 0% is the carve-out working, not an absence of 503s.
 
 **The one FAIL, logged not weakened** (DECISIONS 2026-08-12): two real
 causes, neither a metric artifact. Prometheus shows
@@ -134,6 +137,61 @@ was rewritten after Prometheus contradicted its first explanation; the
 "automated" obs-down check became a real script; a Grafana panel for the
 new metric (observability.md §2: an unwatched metric is deleted); one
 unused import.
+
+## what the SECOND adversarial review caught
+
+A second fresh-context Opus reviewer verified those fixes and hunted for
+what the first missed. It confirmed both fixes were real (stress and
+Prometheus now agree to 3 decimals on cold p95: 9.79 vs 9.79228) and
+raised one further blocker:
+
+- **`api.error_rate_5xx` meant two different things to its two
+  consumers.** stress.mjs subtracts /ask's documented 503 LLM_UNAVAILABLE
+  before computing the rate; the board counted it. One budget id, two
+  definitions — so a stress run turned the board red while stress itself
+  reported zero faults. The board now subtracts the same term, and the
+  term goes to zero on its own when M8 lands a provider. Verified both
+  ways against Prometheus with a live 503 in the window: old query 4.17 %,
+  new query 0 %.
+
+Fixed alongside it, each seen red before being trusted:
+
+- `windowQuantile` parsed `le="+Inf"` as `NaN` (`Number("+Inf")` is not
+  `Infinity`), and only produced right answers because prom-client emits
+  the overflow bucket last; fed another order, a p95 with 10 % of
+  observations past the top bound returned 0 instead of that bound —
+  understating latency, the direction that turns a breached budget green.
+- Writing the test for that found a second parser bug: the value pattern
+  had no room for a negative exponent, so `nodejs_eventloop_lag_max_seconds
+  5.11e-7` matched nothing and was dropped in silence.
+- `obs-acceptance.mjs` asserted ui-spec's exit code but not the tally it
+  already parsed; a suite that ran 3 checks and passed them would have
+  counted. It now requires ≥ 40 checks and all of them green.
+- The stress lag sampler discarded the `after` scrape, leaving the last
+  partial window of each scenario uncovered; it is folded in now.
+- `nodejs_eventloop_lag_max_seconds` — the series both the board and
+  stress gate on — was in no catalog entry, so nothing asserted it
+  existed. Added as an alias, and metrics.e2e.test.ts now enumerates
+  aliases too (seen red by pointing it at a nonexistent series).
+- `dashboard-coverage.test.ts` claimed "the obs-admin budget queries are
+  checked by their own test in that app". They weren't. `queries.test.ts`
+  now enumerates every budget and tile expression and fails on any metric
+  the API's catalog does not declare — which is exactly how the missing
+  alias above got in. Seen red by pointing a budget at
+  `bullmq_jobs_phantom`.
+- `queues.failed.max` was an instant `max()` while its id promises a max
+  over the window; now `max_over_time`.
+- `pnpm check` never parsed `scripts/`, so a syntax error in a verifier
+  surfaced only when someone ran it — which is how a duplicate `const` got
+  committed in obs-acceptance.mjs. `pnpm scripts:syntax` is in the chain
+  now; seen red on a deliberate duplicate declaration.
+
+Open, carried to M6 (neither invalidates this milestone): Prometheus
+scraping the same /metrics resets the lag histogram between stress
+samples, so a stall in that gap is invisible to stress though the board's
+max_over_time still sees it; and Phase 9's AC sentence "a deliberate
+regression turns the Budgets page red" is evidenced by the error-rate
+finding above rather than by a purpose-built harness.
 
 While fixing (1) the first `cold-heavy` scenario turned out to be 98.8 %
 cache hits — 784 distinct windows over a 65k-request run produced 784 cold

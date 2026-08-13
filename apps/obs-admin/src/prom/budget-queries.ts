@@ -56,8 +56,17 @@ export const BUDGET_QUERIES = {
     // absence — without it a clean window renders "no data" and the budget
     // never passes. The denominator stays bare so that no traffic at all
     // still reads as "no data" rather than a flattering 0%.
+    //
+    // /ask's 503 LLM_UNAVAILABLE is subtracted for the same reason
+    // stress.mjs subtracts it: no provider is configured until M8, so it is
+    // a documented answer rather than a fault. One budget id must not mean
+    // two different things to its two consumers — before this, a stress run
+    // turned the board red while stress itself reported 0 faults. When M8
+    // lands, this term goes to zero on its own (grep askUnavailable).
     query:
-      '(sum(rate(http_requests_total{status=~"5.."}[5m])) or vector(0)) / sum(rate(http_requests_total[5m]))',
+      '((sum(rate(http_requests_total{status=~"5.."}[5m])) or vector(0))' +
+      ' - (sum(rate(http_requests_total{route="/ask",status="503"}[5m])) or vector(0)))' +
+      " / sum(rate(http_requests_total[5m]))",
     unit: "ratio",
   },
   "node.eventloop_lag.p99_ms": {
@@ -86,7 +95,11 @@ export const BUDGET_QUERIES = {
   "pipeline.event_to_pg.p95_s": { kind: "pending", milestone: "M6" },
   "queues.failed.max": {
     kind: "promql",
-    query: "max(bullmq_jobs_failed)",
+    // max_over_time like every other `.max` budget: the instant value missed a
+    // job that failed and was retried or removed between two 15 s refreshes,
+    // and left the window picker with no effect on a row whose id promises a
+    // max over the window.
+    query: "max(max_over_time(bullmq_jobs_failed[{{range}}]))",
     unit: "count",
   },
   "kafka.consumer_lag.max": { kind: "pending", milestone: "M6" },

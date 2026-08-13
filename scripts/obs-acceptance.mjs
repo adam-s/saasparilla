@@ -63,10 +63,18 @@ record("the API still serves /metrics with no scraper", await reachable(`${API}/
 console.log("▸ running ui-spec against the obs-less stack");
 const spec = await run("node", ["scripts/ui-spec.mjs"]);
 const tally = spec.out.match(/(\d+)\/(\d+) checks passed/);
+// The exit code alone would accept a ui-spec that ran 3 checks and passed
+// them. Its own tally is the anti-vacuity floor: it must have run a full
+// suite, and every check in it must have passed.
+const MIN_CHECKS = 40;
+const ran = tally === null ? 0 : Number(tally[2]);
+const specPassed = tally === null ? 0 : Number(tally[1]);
 record(
   "ui-spec is green with the obs stack down",
-  spec.code === 0,
-  tally === null ? spec.out.slice(-400) : `${tally[0]}${spec.code === 0 ? "" : " (exit 1)"}`
+  spec.code === 0 && ran >= MIN_CHECKS && specPassed === ran,
+  tally === null
+    ? `no tally in ui-spec output — ${spec.out.slice(-300)}`
+    : `${tally[0]}${ran < MIN_CHECKS ? ` — only ${ran} checks ran, expected ≥ ${MIN_CHECKS}` : ""}`
 );
 
 console.log("▸ restoring the obs stack");
