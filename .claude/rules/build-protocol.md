@@ -2,9 +2,9 @@
 
 ## Current milestone
 
-**M5 in progress** — T9.1–T9.5 built and committed; remaining: T9.6 skills,
-obs acceptance run (incl. obs-down ⇒ ui-spec green), one open ui-spec
-failure (see SCRATCH), evidence + reviewer + flip. M0–M4 passed. Update
+**M5 PASSED** (2026-08-12) — obs stack, budgets board, stress.mjs, skills;
+five review rounds, four found real measurement defects. **M6 next**:
+Kafka + Python scrubber, the redaction test, catalog pending→live. Update
 this pointer at every transition; it is the resume anchor after compaction.
 
 ## Session ritual (after every resume/compaction, before new work)

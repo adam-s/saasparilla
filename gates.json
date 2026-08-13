@@ -35,7 +35,7 @@
       "scope": "observability: metrics, obs stack, obs-admin, verifier scripts, budgets, skills",
       "gate": "obs acceptance; stress.mjs green; budgets board all-green or logged",
       "artifact": "gates/M5.txt",
-      "status": "failing"
+      "status": "passing"
     },
     "M6": {
       "scope": "Kafka becomes the default event path + services/scrubber (Python)",
