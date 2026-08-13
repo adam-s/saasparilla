@@ -54,6 +54,22 @@ services:
         rpk topic create usage-events.dlt -p 1 -r 1 -X brokers=redpanda:9092;
         rpk topic list -X brokers=redpanda:9092
 
+  # The privacy enforcement point, in the stack rather than on the host: the
+  # demo script starts it with `docker compose up -d --build`, and every event
+  # path runs through it.
+  scrubber:
+    build: ./services/scrubber
+    depends_on:
+      redpanda: {condition: service_healthy}
+      postgres: {condition: service_started}
+    ports: ["8100:8100"]
+    environment:
+      DATABASE_URL: postgresql://saas:saas@postgres:5432/saasparilla
+      KAFKA_BROKERS: redpanda:9092 # the INTERNAL advertised listener
+      KAFKA_TOPIC_EVENTS: usage-events
+      KAFKA_GROUP_ID: scrubber
+    restart: unless-stopped
+
   console:
     image: redpandadata/console:v3.10.0
     depends_on:

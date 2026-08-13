@@ -13,6 +13,18 @@ import {
   type RawRecord,
 } from "core";
 import { projectFromDirName } from "./project-path.ts";
+import { redactString } from "./redact.ts";
+
+/**
+ * Free text off the transcript, redacted before it is stored. The scan path
+ * writes Postgres directly (it is the bulk path, not the event path), so the
+ * scrubber never sees these strings — and "a secret in a session title is
+ * stored redacted" must be true of the place session titles actually come
+ * from. AI-generated titles quote the work, and the work sometimes quotes a
+ * key.
+ */
+const clean = (value: string | null): string | null =>
+  value === null ? null : redactString(value).value;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -119,9 +131,9 @@ export class ImporterService {
       [
         sessionId,
         projectDirName,
-        s.title,
+        clean(s.title),
         s.model,
-        s.gitBranch,
+        clean(s.gitBranch),
         s.ccVersion,
         s.startedAt,
         s.endedAt,
@@ -177,7 +189,8 @@ export class ImporterService {
             sessionId,
             turn.idx,
             call.name,
-            call.filePath,
+            clean(call.filePath), // a path can carry a token in a query string
+
             call.startedAt,
             call.durationMs,
             call.isError,

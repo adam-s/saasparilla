@@ -122,6 +122,45 @@ describe("transcript ingest", () => {
     expect(await counts()).toEqual(before);
   });
 
+  it("redacts a secret that arrived in an AI-generated session title", async () => {
+    // The scan path writes Postgres DIRECTLY — the scrubber never sees these
+    // strings — so "a secret in a session title is stored redacted"
+    // (06-verification §Pipeline) has to be true here, on the path titles
+    // actually come from.
+    const projectDir = join(fixtureDir, "-Users-demo-Projects-e2e");
+    const id = "33333333-3333-4333-8333-333333333333";
+    const lines = [
+      JSON.stringify({
+        type: "ai-title",
+        aiTitle: "rotate AKIAIOSFODNN7EXAMPLE after the leak",
+        sessionId: id,
+      }),
+      JSON.stringify({
+        type: "user",
+        uuid: "u1",
+        timestamp: T(0),
+        sessionId: id,
+        gitBranch: "fix/ghp_012345678901234567890123456789012345",
+        message: { role: "user", content: [{ type: "text", text: "go" }] },
+      }),
+    ];
+    const path = join(projectDir, `${id}.jsonl`);
+    writeFileSync(path, lines.join("\n") + "\n");
+    try {
+      // A new file needs no watermark reset — and clearing the whole
+      // ingest_files table here would make the NEXT test's "0 files changed"
+      // fail, which is how this fixture first broke.
+      await scanner.sweep(fixtureDir);
+      const row = await pool.query("select title, git_branch from sessions where id = $1", [id]);
+      expect(row.rows[0].title).toBe("rotate [REDACTED:aws-key] after the leak");
+      expect(row.rows[0].git_branch).toBe("fix/[REDACTED:github-token]");
+    } finally {
+      rmSync(path, { force: true });
+      await pool.query("delete from sessions where id = $1", [id]);
+      await pool.query("delete from ingest_files where path = $1", [path]);
+    }
+  });
+
   it("skips unchanged files on the next sweep (watermark)", async () => {
     const r = await scanner.sweep(fixtureDir);
     expect(r.filesSeen).toBe(2);
