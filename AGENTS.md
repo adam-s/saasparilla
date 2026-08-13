@@ -47,15 +47,18 @@ works but can't be re-derived at a whiteboard has failed its purpose.
 
 ## Commands
 
-- `pnpm check` — typecheck + lint + all tests + web & obs-admin builds +
-  metric-id grep + verifier-script syntax, from the root. Run before
-  ending any task.
+- `pnpm check` — typecheck + lint + all tests (TS + the scrubber's pytest and
+  ruff) + web & obs-admin builds + metric-id grep + verifier-script syntax,
+  from the root. Run before ending any task.
+- `pnpm pipeline:drills` — the Kafka pipeline's asserting layer. Owns its own
+  database/topics/ports and stops the broker; needs Docker only.
 - `pnpm ui-spec` — the browser verifier, from the root only. Needs the API
   on :3001 built from HEAD with `RATE_LIMIT_PER_MIN=10000000` (a smaller
   raise let a stress run measure the limiter), and
   `pnpm --filter web preview --port 4173` (never the dev server).
-- `docker compose up -d` — Postgres + Redis. `pnpm obs:up` — Prometheus +
-  Grafana (own compose project; the app must never need it).
+- `docker compose up -d` — Postgres, Redis, Redpanda + Console (:8085).
+  `pnpm obs:up` — Prometheus + Grafana (own compose project; the app must
+  never need it). `pnpm scrubber` — the Python consumer (:8100).
 - `pnpm seed` — deterministic synthetic data; same input, same bytes.
 
 ## Conventions

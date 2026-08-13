@@ -97,6 +97,7 @@ orchestrate. Labels make before/after optimization comparable:
 | `scripts/api-bench.mjs` | report | backend | autocannon runs against seeded API: /query cold vs warm cache, /events firehose; latency histograms → `.perf/<label>/api.json` |
 | `scripts/ui-spec.mjs` | **assert** | frontend | budgets: DOM nodes must NOT scale with session count beyond pagination (≤1.25× from 50→5k — hnswered's rule), loading/error/empty states render, zero console errors, sidebar geometry under a fully-expanded tree + collapsed icon rail (ui.md §Rendered-page invariants) |
 | `scripts/stress.mjs` | **assert** | backend + system | the fan-out test: N workers hammer /query while the scanner ingests and Kafka consumes — asserts §5 budgets from `/metrics` deltas (event-loop lag, pool waiting, error rate, dedup correctness under concurrency) |
+| `scripts/pipeline-drills.mjs` | **assert** | Kafka pipeline | the failure drills (06-verification §Pipeline): journey ≤5 s, the flagship redaction, dedup, duplicate delivery, broker down → outbox drains, poison → DLT, scrubber down → `kafka_consumer_lag` rises. Owns its own database, topics, Redis db and processes, and STOPS the broker — which is why it is a script and not a test file |
 
 All runnable against local compose AND inside CI (same containers — see
 [ci.md](ci.md)). Seeding uses `tools/seed.ts` fixtures, so runs are

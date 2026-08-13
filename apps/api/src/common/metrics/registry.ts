@@ -216,5 +216,58 @@ export const ingestLag = new Gauge({
   },
 });
 
+
+// ------------------------------------------------------------------- Kafka
+//
+// Owned by the API, not the scrubber, on purpose: "the scrubber is down" is
+// exactly when its own /metrics stops answering, and a lag metric that
+// disappears with its consumer cannot raise the alarm the drill needs.
+
+export interface KafkaSample {
+  /** Total committed-offset lag per topic the scrubber's group consumes. */
+  lagByTopic: Record<string, number>;
+  /** Messages currently retained on the dead-letter topic. */
+  dltDepth: number;
+}
+type KafkaProvider = () => Promise<KafkaSample>;
+let kafkaProvider: KafkaProvider | null = null;
+export const setKafkaProvider = (provider: KafkaProvider | null): void => {
+  kafkaProvider = provider;
+};
+
+export const kafkaConsumerLag = new Gauge({
+  name: "kafka_consumer_lag",
+  help: "Uncommitted messages behind the head, per topic, for the scrubber group",
+  labelNames: ["topic"],
+  registers: [registry],
+  async collect(): Promise<void> {
+    this.reset();
+    if (kafkaProvider === null) return;
+    // A broker outage removes the sample rather than reporting 0: "no lag"
+    // and "no idea" are different facts, and only one of them is good news.
+    try {
+      const sample = await kafkaProvider();
+      for (const [topic, lag] of Object.entries(sample.lagByTopic)) this.set({ topic }, lag);
+    } catch {
+      /* no sample this scrape */
+    }
+  },
+});
+
+export const dltDepth = new Gauge({
+  name: "dlt_depth",
+  help: "Messages parked on the dead-letter topic",
+  registers: [registry],
+  async collect(): Promise<void> {
+    this.reset();
+    if (kafkaProvider === null) return;
+    try {
+      this.set((await kafkaProvider()).dltDepth);
+    } catch {
+      /* no sample this scrape */
+    }
+  },
+});
+
 export const metricsText = (): Promise<string> => registry.metrics();
 export const metricsContentType = (): string => registry.contentType;

@@ -22,6 +22,14 @@ scrape_configs:
       - targets: ["host.docker.internal:3001"]
         labels:
           service: api
-  # The Python scrubber exports its own /metrics and gets a job here in M6.
-  # A target that is listed but permanently down would break the obs-verify
-  # audit ("every target up"), so it is added with the service, not before it.
+  # The Python scrubber, same shape: it runs on the host in development and
+  # joins the shared network when it is containerised in phase 10. It exports
+  # only scrubber_redactions_total plus the python/process defaults —
+  # consumer lag deliberately belongs to the API, which is still up when the
+  # scrubber is the thing that died.
+  - job_name: scrubber
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8100"]
+        labels:
+          service: scrubber

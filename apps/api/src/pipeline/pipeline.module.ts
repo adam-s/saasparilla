@@ -7,6 +7,7 @@ import { ConfigModule, ConfigService } from "@nestjs/config";
 import { BullModule, InjectQueue, Processor, WorkerHost } from "@nestjs/bullmq";
 import type { Queue } from "bullmq";
 import { OUTBOX_QUEUE } from "../queues.ts";
+import { KafkaAdmin } from "./kafka.admin.ts";
 import { KafkaProducer } from "./kafka.producer.ts";
 import { OutboxService } from "./outbox.service.ts";
 import { parseTransport } from "./transport.ts";
@@ -73,7 +74,7 @@ export class OutboxRelayScheduler implements OnModuleInit {
 
 @Module({
   imports: [ConfigModule, BullModule.registerQueue({ name: OUTBOX_QUEUE })],
-  providers: [KafkaProducer, OutboxService, OutboxRelayProcessor, OutboxRelayScheduler],
-  exports: [OutboxService, KafkaProducer, BullModule],
+  providers: [KafkaAdmin, KafkaProducer, OutboxService, OutboxRelayProcessor, OutboxRelayScheduler],
+  exports: [OutboxService, KafkaProducer, KafkaAdmin, BullModule],
 })
 export class PipelineModule {}

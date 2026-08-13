@@ -112,6 +112,18 @@ export async function writeArtifact(kind, label, name, body) {
 /** `--flag value` pairs, the convention the other scripts already use. */
 export function parseArgs(argv = process.argv) {
   const args = new Map();
-  for (let i = 2; i < argv.length; i += 2) args.set(argv[i].replace(/^--/, ""), argv[i + 1]);
+  for (let i = 2; i < argv.length; i += 1) {
+    if (!argv[i].startsWith("--")) continue;
+    const key = argv[i].replace(/^--/, "");
+    const next = argv[i + 1];
+    // A valueless flag ("--keep") is a boolean. Pairing blindly made it
+    // swallow the flag after it, so `--keep --verbose` set keep="--verbose"
+    // and dropped verbose entirely.
+    if (next === undefined || next.startsWith("--")) args.set(key, "true");
+    else {
+      args.set(key, next);
+      i += 1;
+    }
+  }
   return args;
 }

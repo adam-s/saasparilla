@@ -17,6 +17,7 @@ import { parseArgs, ROOT } from "./lib/obs.mjs";
 const args = parseArgs();
 const API = args.get("api") ?? "http://localhost:3001";
 const PROM = args.get("prometheus") ?? "http://localhost:9090";
+const SCRUBBER = args.get("scrubber") ?? "http://localhost:8100";
 
 const results = [];
 const record = (name, ok, detail = "") => {
@@ -44,6 +45,16 @@ const reachable = async (url) => {
 
 if (!(await reachable(`${API}/metrics`))) {
   console.error(`obs-acceptance: ${API}/metrics is not answering — start an API built from HEAD.`);
+  process.exit(1);
+}
+
+// Since M6 the scrubber is a scrape target, and the last check here is "every
+// target is up again". Failing that because nobody started the scrubber would
+// be a broken run reported as a broken system.
+if (!(await reachable(`${SCRUBBER}/metrics`))) {
+  console.error(
+    `obs-acceptance: ${SCRUBBER}/metrics is not answering — start it with \`pnpm scrubber\`.`,
+  );
   process.exit(1);
 }
 

@@ -8,7 +8,7 @@
 // prom-client happens to emit the overflow bucket last.
 import { describe, expect, it } from "vitest";
 // @ts-expect-error — plain ESM verifier lib, no type declarations by design
-import { parseMetrics, windowQuantile } from "../../../scripts/lib/obs.mjs";
+import { parseArgs, parseMetrics, windowQuantile } from "../../../scripts/lib/obs.mjs";
 
 interface Sample {
   name: string;
@@ -73,5 +73,27 @@ describe("parseMetrics", () => {
     expect(samples).toHaveLength(2);
     expect(samples[0]!.labels).toEqual({ route: "/query", le: "+Inf" });
     expect(samples[1]!.value).toBeCloseTo(5.11e-7);
+  });
+});
+
+describe("parseArgs", () => {
+  const parse = (...argv: string[]): Map<string, string> =>
+    parseArgs(["node", "script.mjs", ...argv]) as Map<string, string>;
+
+  it("reads --key value pairs", () => {
+    expect(parse("--api", "http://localhost:3001").get("api")).toBe("http://localhost:3001");
+  });
+
+  it("treats a valueless flag as a boolean instead of eating the next flag", () => {
+    // The pairing loop set keep="--verbose" and dropped verbose entirely, so
+    // `--keep --verbose` silently ran without either.
+    const args = parse("--keep", "--verbose", "--label", "run");
+    expect(args.has("keep")).toBe(true);
+    expect(args.has("verbose")).toBe(true);
+    expect(args.get("label")).toBe("run");
+  });
+
+  it("handles a trailing valueless flag", () => {
+    expect(parse("--label", "run", "--keep").has("keep")).toBe(true);
   });
 });

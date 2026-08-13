@@ -14,14 +14,22 @@ import {
   type OnModuleDestroy,
 } from "@nestjs/common";
 import { getQueueToken } from "@nestjs/bullmq";
+import { ConfigService } from "@nestjs/config";
 import type { Queue } from "bullmq";
 import type { Pool } from "pg";
 import { PG_POOL } from "../../db.ts";
 import { IngestModule } from "../../ingest/ingest.module.ts";
 import { PipelineModule } from "../../pipeline/pipeline.module.ts";
+import { KafkaAdmin } from "../../pipeline/kafka.admin.ts";
+import { parseTransport } from "../../pipeline/transport.ts";
 import { ALL_QUEUES } from "../../queues.ts";
 import { MetricsController } from "./metrics.controller.ts";
-import { setNewestIngestedMtime, setPoolProvider, setQueueProvider } from "./registry.ts";
+import {
+  setKafkaProvider,
+  setNewestIngestedMtime,
+  setPoolProvider,
+  setQueueProvider,
+} from "./registry.ts";
 
 /** The queues to sample, resolved FROM the queue list rather than named here:
  * @InjectQueue takes one name at a time, and a hand-written second sampler is
@@ -38,6 +46,8 @@ export class MetricsWiring implements OnApplicationBootstrap, OnModuleDestroy {
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
     @Inject(QUEUES_TOKEN) private readonly queues: Queue[],
+    private readonly kafka: KafkaAdmin,
+    private readonly config: ConfigService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -59,6 +69,12 @@ export class MetricsWiring implements OnApplicationBootstrap, OnModuleDestroy {
         }),
       ),
     );
+    // TRANSPORT=direct has no topic and no consumer group, so leaving the
+    // provider unset removes the series instead of reporting a lag of 0 for a
+    // pipeline that is not running at all.
+    if (parseTransport(this.config.get<string>("TRANSPORT")) === "kafka")
+      setKafkaProvider(async () => this.kafka.sample());
+
     // Ingest lag must be right on the first scrape after a restart, not only
     // after the first sweep completes — the watermark already knows.
     try {
@@ -75,6 +91,7 @@ export class MetricsWiring implements OnApplicationBootstrap, OnModuleDestroy {
   onModuleDestroy(): void {
     setPoolProvider(null);
     setQueueProvider(null);
+    setKafkaProvider(null);
   }
 }
 

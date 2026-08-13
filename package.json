@@ -4,7 +4,9 @@
   "packageManager": "pnpm@10.34.5",
   "scripts": {
     "check": "pnpm -r typecheck && pnpm -r lint && pnpm -r test && pnpm scrubber:check && pnpm --filter web build && pnpm --filter obs-admin build && pnpm metric-ids && pnpm scripts:syntax",
+    "scrubber": "cd services/scrubber && uv run --quiet python -m scrubber",
     "scrubber:check": "cd services/scrubber && uv run --quiet pytest -q && uv run --quiet ruff check . && uv run --quiet ruff format --check .",
+    "pipeline:drills": "node scripts/pipeline-drills.mjs",
     "scripts:syntax": "for f in scripts/*.mjs scripts/lib/*.mjs; do node --check \"$f\" || exit 1; done; echo \"scripts:syntax: all verifier scripts parse\"",
     "metric-ids": "node scripts/metric-id-grep.mjs",
     "dev": "pnpm --parallel --filter ./apps/* dev",

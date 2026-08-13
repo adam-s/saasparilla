@@ -9,7 +9,9 @@ Five checks, in order.
 
 ## 0. Isolation — the app must never NEED the obs stack
 
-`pnpm obs:acceptance` (needs the API on :3001 and Prometheus UP first): it
+`pnpm obs:acceptance` (needs the API on :3001, the scrubber on :8100 via
+`pnpm scrubber`, and Prometheus UP first — the run's last check is "every
+target is up", and since M6 the scrubber is one): it
 stops the obs compose project, asserts Prometheus is gone and the API still
 serves /metrics, runs `ui-spec` against the obs-less stack, then restores the
 stack and waits for every target to come back up. This is
@@ -33,6 +35,12 @@ stack and waits for every target to come back up. This is
   covers catalog, dashboard coverage, and bounded-label units.
 - Live e2e against a real app (needs Postgres + Redis up):
   `pnpm --filter api test test/metrics.e2e.test.ts`
+- The catalog has two owners since M6. `scrubber_redactions_total` lives on
+  the SCRUBBER's endpoint, and it carries a zero series per detector, so
+  `curl -s localhost:8100/metrics | grep scrubber_redactions_total` must
+  print one line per type in `redact.py`'s PATTERNS, not zero lines.
+  `kafka_consumer_lag` / `dlt_depth` are on the API on purpose — the alarm
+  has to survive the consumer it watches.
 - Spot-check the wire: `curl -s localhost:3001/metrics` and grep any metric
   you just added or renamed.
 

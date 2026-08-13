@@ -49,9 +49,9 @@ export const METRIC_CATALOG: CatalogEntry[] = [
   { name: "bullmq_jobs_waiting", type: "gauge", labels: ["queue"], owner: "api", status: "live" },
   { name: "bullmq_jobs_active", type: "gauge", labels: ["queue"], owner: "api", status: "live" },
   { name: "bullmq_jobs_failed", type: "gauge", labels: ["queue"], owner: "api", status: "live" },
-  { name: "kafka_consumer_lag", type: "gauge", labels: ["topic"], owner: "api", status: "pending", pendingUntil: "M6" },
-  { name: "dlt_depth", type: "gauge", labels: [], owner: "api", status: "pending", pendingUntil: "M6" },
-  { name: "scrubber_redactions_total", type: "counter", labels: ["secret_type"], owner: "scrubber", status: "pending", pendingUntil: "M6" },
+  { name: "kafka_consumer_lag", type: "gauge", labels: ["topic"], owner: "api", status: "live" },
+  { name: "dlt_depth", type: "gauge", labels: [], owner: "api", status: "live" },
+  { name: "scrubber_redactions_total", type: "counter", labels: ["secret_type"], owner: "scrubber", status: "live" },
   { name: "llm_requests_total", type: "counter", labels: ["feature"], owner: "api", status: "pending", pendingUntil: "M8" },
   { name: "llm_tokens_total", type: "counter", labels: ["feature"], owner: "api", status: "pending", pendingUntil: "M8" },
   // prom-client's collectDefaultMetrics family; only the one §2 names is listed
