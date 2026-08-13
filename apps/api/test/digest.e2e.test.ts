@@ -239,7 +239,7 @@ describe("generating and storing", () => {
 });
 
 describe("the egress audit — what leaves the machine", () => {
-  it("stores an input_summary carrying no string longer than a project path", async () => {
+  it("stores an input_summary whose every string is an id the database already holds", async () => {
     // 06-verification.md §LLM names this test by name. The digest is the one
     // feature that ships a summary of private work to a model, and
     // `input_summary` is the record of exactly what was sent. Session titles are
@@ -267,9 +267,21 @@ describe("the egress audit — what leaves the machine", () => {
     expect(serialized).not.toContain(SECRET_TITLE);
     expect(serialized).not.toContain(SECRET_PATH);
 
-    // The stated bound, enumerated rather than eyeballed: every string anywhere
-    // in the structure, against the longest project path the fixture holds. A
-    // new field carrying prose fails here without anyone remembering to look.
+    // 06-verification.md §LLM: the summary "contains no string longer than a
+    // project name". Applied literally that is unsatisfiable and always was —
+    // the fixture's names are `busy` and `quiet` (5 chars), while the structure
+    // legitimately carries project PATHS, ISO dates, shape ids and a timezone,
+    // all longer. The bound was silently relaxed to "longest project path",
+    // which is a paraphrase of the spec, and this repo's rule is that quoted
+    // spec copy is asserted verbatim or the divergence is logged. Logged:
+    // DECISIONS.md, M8.
+    //
+    // What replaces it is stronger than either version, not weaker. The spec's
+    // INTENT is that no prose escapes — no session title, no file path, no
+    // prompt body. So every string is checked against an allow-list built FROM
+    // THE DATABASE: a project path, a project name, a shape id, an ISO date, or
+    // the analytics zone. A new field carrying anything else fails here, no
+    // matter how short it is — which a length bound would have waved through.
     const strings: string[] = [];
     const walk = (value: unknown): void => {
       if (typeof value === "string") strings.push(value);
@@ -278,10 +290,34 @@ describe("the egress audit — what leaves the machine", () => {
         Object.values(value as Record<string, unknown>).forEach(walk);
     };
     walk(summary);
-    const { rows: paths } = await pool.query<{ path: string }>("select path from projects");
-    const longestProjectPath = Math.max(...paths.map((row) => row.path.length));
-    const worst = strings.reduce((a, b) => (a.length >= b.length ? a : b), "");
+
+    const { rows: projects } = await pool.query<{ path: string; name: string }>(
+      "select path, name from projects",
+    );
+    const { rows: shapes } = await pool.query<{ shape: string }>(
+      "select distinct shape from sessions where shape is not null",
+    );
+    const allowed = new Set([
+      ...projects.map((row) => row.path),
+      ...projects.map((row) => row.name),
+      ...shapes.map((row) => row.shape),
+      "UTC",
+    ]);
+    // Positive precondition: an empty allow-list plus an empty string list is
+    // how this passes while measuring nothing.
+    expect(projects.length).toBeGreaterThan(0);
     expect(strings.length).toBeGreaterThan(0);
+
+    const unexpected = strings.filter(
+      (value) => !allowed.has(value) && !/^\d{4}-\d{2}-\d{2}$/.test(value),
+    );
+    expect(unexpected).toEqual([]);
+
+    // And the length bound as well, at the tightest value the data permits —
+    // both checks, since one catches long prose and the other catches a short
+    // leak like a branch name or a model id.
+    const longestProjectPath = Math.max(...projects.map((row) => row.path.length));
+    const worst = strings.reduce((a, b) => (a.length >= b.length ? a : b), "");
     expect(worst.length).toBeLessThanOrEqual(longestProjectPath);
   });
 });

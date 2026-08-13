@@ -955,8 +955,16 @@ describe("the catalog and the cache, over HTTP", () => {
 });
 
 describe("OpenAPI", () => {
-  // 03-api.md's endpoint index. The rest of that index arrives with its
-  // milestone: /metrics + /otel/* in M5 (observability), /mcp in M8 (LLM).
+  // 03-api.md's endpoint index, minus the three paths that are deliberately NOT
+  // in the document — stated here because the comment this replaces promised
+  // they would arrive with M5 and M8, and both milestones have landed:
+  //   /metrics    Prometheus exposition, not JSON (@ApiExcludeEndpoint)
+  //   /mcp        JSON-RPC, not the REST envelope this spec describes
+  //   /otel/*     OTLP intake, served by the collector's own contract
+  // Both exclusions are logged in DECISIONS.md (M8 review-2c). Nothing here
+  // guards a missing rate limiter any more: that moved to rate-limit.e2e, which
+  // enumerates from Express's router precisely because THIS document cannot see
+  // an excluded controller — which is how /mcp shipped unguarded.
   const PATHS = [
     "/healthz",
     "/query",

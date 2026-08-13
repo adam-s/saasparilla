@@ -5,12 +5,14 @@
 // do arithmetic we already did).
 import { describe, expect, it } from "vitest";
 import {
+  ANSWER_PROMPT_VERSION,
   ASK_PROMPT_VERSION,
   DIGEST_PROMPT_VERSION,
   askAnswerPrompt,
   askQueryPrompt,
   askSchema,
   digestPrompt,
+  type AskQueryDraft,
   type DigestInput,
   type PromptMetric,
 } from "../prompts.ts";
@@ -135,13 +137,22 @@ describe("digestPrompt", () => {
   });
 });
 
+/** The answer prompt's inputs, shared by the phrase test and the hash below so
+ *  the two cannot drift apart and pin different renderings. */
+const ANSWER_ARGS: [string, AskQueryDraft, string] = [
+  "how many?",
+  {
+    metrics: ["sessions.count"],
+    groupBy: null,
+    timeDimension: { granularity: "day", start: "a", end: "b" },
+    filters: [],
+  },
+  '[{"ts":"2026-08-01","sessions.count":3}]',
+];
+
 describe("askAnswerPrompt", () => {
   it("carries the rows and forbids inventing what is not in them", () => {
-    const prompt = askAnswerPrompt(
-      "how many?",
-      { metrics: ["sessions.count"], groupBy: null, timeDimension: { granularity: "day", start: "a", end: "b" }, filters: [] },
-      '[{"ts":"2026-08-01","sessions.count":3}]',
-    );
+    const prompt = askAnswerPrompt(...ANSWER_ARGS);
     expect(prompt).toContain('"sessions.count":3');
     expect(prompt).toContain("say exactly what is missing");
   });
@@ -153,6 +164,11 @@ describe("prompt versions", () => {
     // template without bumping one makes every historical row a lie.
     expect(DIGEST_PROMPT_VERSION).toBe("digest@4");
     expect(ASK_PROMPT_VERSION).toBe("ask@1");
+    // The third one. It was missing here, and missing from the hash below, for
+    // the whole of M8: askAnswerPrompt writes the sentences the USER reads, and
+    // its version reaches llm_calls.prompt_version on every /ask — the one
+    // prompt where a silent edit is visible to a human and invisible to us.
+    expect(ANSWER_PROMPT_VERSION).toBe("answer@1");
   });
 
   it("pin the RENDERED TEXT, not just the number beside it", () => {
@@ -180,6 +196,9 @@ describe("prompt versions", () => {
     );
     expect(`${ASK_PROMPT_VERSION} ${sha(askQueryPrompt("how many sessions?", CATALOG, "2026-08-13"))}`).toBe(
       "ask@1 cb39eb2e",
+    );
+    expect(`${ANSWER_PROMPT_VERSION} ${sha(askAnswerPrompt(...ANSWER_ARGS))}`).toBe(
+      "answer@1 5a06d203",
     );
   });
 });

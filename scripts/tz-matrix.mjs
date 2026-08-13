@@ -107,15 +107,36 @@ for (const zone of zones) {
   // this output.
   console.log(`....  ${zone} — ${introduced.length} new failure(s), confirming`);
   const second = run(zone);
-  const confirmed = introduced.filter((name) => second.failures.has(name));
-  const flaky = introduced.filter((name) => !second.failures.has(name));
+
+  // A failure is dismissed as a flake ONLY on positive evidence that the second
+  // run was green for it. Two ways the naive `second.failures.has(name)` test
+  // manufactures that evidence without having it:
+  //
+  //   1. The second run CRASHED (docker died, port taken). `run()` then returns
+  //      an empty failure set, so every real failure "did not reproduce" and the
+  //      zone prints PASS with exit 0. Round 2 of the M8 review demonstrated
+  //      this against a planted digest.e2e failure under Pacific/Niue — the
+  //      exact bug this runner had just found.
+  //   2. The name MOVED. A zone that breaks a `beforeAll` on the second run
+  //      reports `FAIL <file>` where the first reported
+  //      `FAIL <file> > <suite> > <test>`; nothing matches, so a worse failure
+  //      reads as a flake. Matching the FILE too keeps that visible.
+  //
+  // Both resolve toward reporting. A false FAIL costs a re-run; a false PASS
+  // costs the gate this script exists to protect.
+  const file = (name) => name.split(" > ")[0];
+  const reproduced = (name) =>
+    second.crashed || second.failures.has(name) || [...second.failures].some((f) => file(f) === file(name));
+  if (second.crashed) console.log(`      confirmation run did not execute — treating as reproduced`);
+  const confirmed = introduced.filter(reproduced);
+  const flaky = introduced.filter((name) => !reproduced(name));
   for (const name of flaky) console.log(`FLAKE ${zone} — did not reproduce: ${name}`);
   if (confirmed.length === 0) {
     console.log(`PASS  ${zone} (all new failures were flakes)`);
     continue;
   }
   newFailures += confirmed.length;
-  console.log(`FAIL  ${zone} — ${confirmed.length} test(s) the baseline passed, reproduced twice`);
+  console.log(`FAIL  ${zone} — ${confirmed.length} test(s) the baseline passed, not dismissed`);
   for (const name of confirmed) console.log(`        ${name}`);
 }
 
