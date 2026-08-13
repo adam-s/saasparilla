@@ -22,7 +22,8 @@
     "gates": "node scripts/gates.mjs status",
     "harness:assert": "node scripts/assert-harness.mjs",
     "pipeline:check": "cd pipeline && uv run --quiet pytest -q && uv run --quiet ruff check . && uv run --quiet ruff format --check .",
-    "elt:setup": "node scripts/airbyte-setup.mjs"
+    "elt:setup": "node scripts/airbyte-setup.mjs",
+    "elt:acceptance": "node scripts/elt-acceptance.mjs"
   },
   "pnpm": {
     "//": "The Kafka client is a librdkafka binding; without its install script there is no addon to load.",

@@ -140,6 +140,32 @@ def upstream(stream: str) -> list[dg.AssetKey]:
     return [dg.AssetKey(f"raw_{stream}")] if source_schema() == "analytics" else []
 
 
+# The work, callable without Dagster. The assets below are thin wrappers, so
+# a verifier (scripts/elt-acceptance.mjs) materializes a partition by calling
+# the SAME function the asset calls — rather than by faking an
+# AssetExecutionContext, which Dagster rejects, or by re-implementing the SQL
+# in the verifier, which is how a verifier and its subject drift apart while
+# both stay green.
+def materialize_daily_usage(day: str) -> int:
+    with connection() as conn:
+        return replace_partition(
+            conn,
+            "analytics.mart_daily_usage",
+            day,
+            DAILY_USAGE_SQL.format(sessions=source_table("sessions")),
+        )
+
+
+def materialize_tool_stats(day: str) -> int:
+    with connection() as conn:
+        return replace_partition(
+            conn,
+            "analytics.mart_tool_stats",
+            day,
+            TOOL_STATS_SQL.format(tool_calls=source_table("tool_calls")),
+        )
+
+
 @dg.asset(
     partitions_def=daily,
     group_name="marts",
@@ -150,13 +176,7 @@ def upstream(stream: str) -> list[dg.AssetKey]:
 )
 def mart_daily_usage(context: AssetExecutionContext) -> dg.MaterializeResult:
     day = context.partition_key
-    with connection() as conn:
-        rows = replace_partition(
-            conn,
-            "analytics.mart_daily_usage",
-            day,
-            DAILY_USAGE_SQL.format(sessions=source_table("sessions")),
-        )
+    rows = materialize_daily_usage(day)
     return dg.MaterializeResult(
         metadata={"rows": rows, "day": day, "source": source_table("sessions")}
     )
@@ -172,13 +192,7 @@ def mart_daily_usage(context: AssetExecutionContext) -> dg.MaterializeResult:
 )
 def mart_tool_stats(context: AssetExecutionContext) -> dg.MaterializeResult:
     day = context.partition_key
-    with connection() as conn:
-        rows = replace_partition(
-            conn,
-            "analytics.mart_tool_stats",
-            day,
-            TOOL_STATS_SQL.format(tool_calls=source_table("tool_calls")),
-        )
+    rows = materialize_tool_stats(day)
     return dg.MaterializeResult(
         metadata={"rows": rows, "day": day, "source": source_table("tool_calls")}
     )

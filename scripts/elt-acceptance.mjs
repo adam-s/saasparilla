@@ -1,0 +1,318 @@
+#!/usr/bin/env node
+// elt-acceptance — the ASSERTING layer for the ELT phase
+// (observability.md §4; 06-verification.md §ELT). Exits 1 on any failure.
+//
+// The three clauses of the acceptance block, in order:
+//   1. `analytics.raw_*` rows appear after one sync
+//   2. a 7-partition mart backfill is idempotent (re-run → identical rows)
+//   3. mart-backed numbers equal query-time numbers on fixtures
+//
+// Clause 3 is the one that matters most and the one a unit test cannot make:
+// it compares a mart built by Dagster against the SAME numbers computed by
+// the running API's /query. If those two ever disagree, the dashboard shows a
+// different truth depending on which path answered — the exact failure a
+// warehouse copy exists to avoid.
+//
+// Modes: --mode public (marts read the app schema — runs anywhere) or
+// --mode analytics (marts read Airbyte's synced copy — needs a sync). The
+// gate says "mart tests run in either mode", so this runs in either.
+//
+// Usage: node scripts/elt-acceptance.mjs [--mode public|analytics] [--api URL]
+import { spawn } from "node:child_process";
+import { ROOT, parseArgs } from "./lib/obs.mjs";
+
+const args = parseArgs();
+const MODE = args.get("mode") ?? "public";
+const API = args.get("api") ?? "http://localhost:3001";
+if (MODE !== "public" && MODE !== "analytics") {
+  console.error(`elt-acceptance: --mode must be public or analytics, got '${MODE}'`);
+  process.exit(1);
+}
+
+const results = [];
+const record = (name, ok, detail = "") => {
+  results.push({ name, ok });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail === "" ? "" : ` — ${detail}`}`);
+};
+const log = (message) => console.log(`▸ ${message}`);
+
+const run = (command, argv, options = {}) =>
+  new Promise((resolve) => {
+    const child = spawn(command, argv, { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], ...options });
+    let out = "";
+    child.stdout?.on("data", (b) => (out += b));
+    child.stderr?.on("data", (b) => (out += b));
+    child.on("close", (code) => resolve({ code, out }));
+  });
+
+const psql = async (sql) => {
+  const result = await run("docker", [
+    "compose", "exec", "-T", "postgres",
+    "psql", "-U", "saas", "-d", "saasparilla", "-tAc", sql,
+  ]);
+  if (result.code !== 0) throw new Error(`psql failed: ${result.out.slice(-300)}`);
+  return result.out.trim();
+};
+
+/** Materializes one partition of both marts through the REAL asset functions,
+ *  not a copy of their SQL — a re-implementation here would let the marts and
+ *  the acceptance drift while both stayed green. */
+const materialize = async (day) =>
+  run(
+    "uv",
+    [
+      "run", "--quiet", "python", "-c",
+      [
+        "import sys",
+        "from pipeline.defs.marts import materialize_daily_usage, materialize_tool_stats",
+        "materialize_daily_usage(sys.argv[1])",
+        "materialize_tool_stats(sys.argv[1])",
+      ].join("\n"),
+      day,
+    ],
+    { cwd: `${ROOT}/pipeline`, env: { ...process.env, ELT_SOURCE_SCHEMA: MODE } },
+  );
+
+// ---------------------------------------------------------------- clauses
+
+async function clauseRawRowsExist() {
+  log("clause 1 — analytics.raw_* rows appear after one sync");
+  if (MODE === "public") {
+    record(
+      "raw_* sync (skipped in public mode, by design)",
+      true,
+      "the marts read the app schema in this mode; run --mode analytics to assert the sync",
+    );
+    return;
+  }
+  const counts = await psql(
+    "select (select count(*) from analytics.raw_sessions) || ' ' || " +
+      "(select count(*) from analytics.raw_tool_calls)",
+  );
+  const [rawSessions, rawCalls] = counts.split(" ").map(Number);
+  record("analytics.raw_* holds rows after a sync", rawSessions > 0 && rawCalls > 0, counts);
+
+  // NOT a raw row-count equality: the app schema is LIVE — the 30 s ingest
+  // sweep adds rows while this runs, so the copy is legitimately behind by
+  // whatever arrived since the sync. The invariant that actually holds for a
+  // cursor-based incremental sync is "no gaps BELOW the copy's own
+  // high-water mark": every source row the sync could have seen is present.
+  // (Comparing bare counts failed here first, reporting a 37-row deficit
+  // that was just this session's own transcripts being ingested.)
+  for (const [table, cursor] of [
+    ["sessions", "ended_at"],
+    ["tool_calls", "started_at"],
+  ]) {
+    const missing = Number(
+      await psql(
+        `select count(*) from public.${table} src ` +
+          `where src.${cursor} <= (select max(${cursor}) from analytics.raw_${table}) ` +
+          `  and not exists (select 1 from analytics.raw_${table} w where w.id::text = src.id::text)`,
+      ),
+    );
+    const below = Number(
+      await psql(
+        `select count(*) from public.${table} ` +
+          `where ${cursor} <= (select max(${cursor}) from analytics.raw_${table})`,
+      ),
+    );
+    record(
+      `every ${table} row below the sync watermark is in the warehouse`,
+      below > 0 && missing === 0,
+      `${below - missing}/${below} present`,
+    );
+  }
+}
+
+/** Seven consecutive days that actually contain data, so the backfill is not
+ *  idempotent merely by being empty (an all-zero backfill re-runs identically
+ *  and proves nothing). */
+async function busiestWeek() {
+  const day = await psql(
+    "select to_char(date_trunc('day', started_at at time zone 'UTC'), 'YYYY-MM-DD') as d " +
+      "from sessions group by 1 order by count(*) desc limit 1",
+  );
+  const days = [];
+  for (let offset = 0; offset < 7; offset += 1) {
+    const date = new Date(`${day}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + offset);
+    days.push(date.toISOString().slice(0, 10));
+  }
+  return days;
+}
+
+const martSnapshot = () =>
+  psql(
+    "select md5(string_agg(row, '|' order by row)) from (" +
+      "  select day::text || ':' || project_id || ':' || sessions || ':' || input_tokens || ':' || " +
+      "         output_tokens || ':' || coalesce(est_cost_usd::text, 'null') as row" +
+      "  from analytics.mart_daily_usage" +
+      "  union all" +
+      "  select day::text || ':' || tool_name || ':' || calls || ':' || errors || ':' || duration_ms_sum" +
+      "  from analytics.mart_tool_stats" +
+      ") s",
+  );
+
+async function clauseBackfillIsIdempotent(days) {
+  log(`clause 2 — a 7-partition backfill is idempotent (${days[0]} … ${days[6]})`);
+  for (const day of days) {
+    const result = await materialize(day);
+    if (result.code !== 0) throw new Error(`materialize ${day} failed: ${result.out.slice(-400)}`);
+  }
+  const first = await martSnapshot();
+  const rows = Number(
+    await psql(
+      "select (select count(*) from analytics.mart_daily_usage) + " +
+        "(select count(*) from analytics.mart_tool_stats)",
+    ),
+  );
+  // Positive precondition: an empty mart hashes identically forever.
+  record("the backfill produced rows to compare", rows > 0, `${rows} mart rows`);
+
+  for (const day of days) await materialize(day);
+  const second = await martSnapshot();
+  record("re-running all 7 partitions reproduces identical rows", first === second, `${first} vs ${second}`);
+
+  // Deleting a mart and re-materializing reproduces it (IMPLEMENTATION T8.2 AC).
+  await psql(`delete from analytics.mart_daily_usage where day = '${days[3]}'::date`);
+  const afterDelete = await martSnapshot();
+  record("deleting one partition actually changes the snapshot", afterDelete !== first, "guard");
+  await materialize(days[3]);
+  record("re-materializing the deleted partition restores it exactly", (await martSnapshot()) === first);
+}
+
+async function queryApi(body) {
+  const res = await fetch(`${API}/query`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    // 500 is the API's documented cap; a 7-day window of daily rows is far
+    // under it, and asking for more is a 400 rather than a bigger page.
+    body: JSON.stringify({ limit: 500, ...body }),
+  });
+  if (!res.ok) throw new Error(`POST /query → ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  return res.json();
+}
+
+async function clauseMartEqualsQueryTime(days) {
+  log("clause 3 — mart-backed numbers equal query-time numbers");
+  const window = { granularity: "day", start: days[0], end: days[6] };
+
+  // The mart's day is a UTC day; the API buckets in the SERVER's timezone
+  // (query.service.ts reads process.env.TZ). Comparing a UTC mart against
+  // America/New_York buckets compares different windows and manufactures a
+  // product bug out of a configuration difference — the M5 lesson, exactly.
+  // So: assert the precondition, and say how to fix it rather than skipping.
+  const probe = await queryApi({ metrics: ["sessions.count"], timeDimension: window });
+  const tz = probe.annotations?.timezone;
+  if (tz !== "UTC") {
+    record(
+      "the API buckets in UTC, so its days are the mart's days",
+      false,
+      `API timezone is ${tz} — restart it with TZ=UTC (the mart's day is a UTC day by definition)`,
+    );
+    return;
+  }
+  record("the API buckets in UTC, so its days are the mart's days", true, tz);
+
+  // Two comparisons, because they fail differently. Per-day totals catch a
+  // wrong aggregate; a single project's series catches a wrong GROUP.
+  const totals = await queryApi({ metrics: ["sessions.count", "tokens.total"], timeDimension: window });
+  const byDay = new Map(
+    (totals.rows ?? []).map((row) => [
+      row.ts,
+      { sessions: Number(row["sessions.count"]), tokens: Number(row["tokens.total"]) },
+    ]),
+  );
+  record("the API returned daily rows to compare", byDay.size > 0, `${byDay.size} days`);
+
+  const martDaily = (
+    await psql(
+      // group by the bare column, then build the string — `group by 1` over a
+      // concatenation containing aggregates is a Postgres error, not a shape.
+      "select day::text || ':' || sum(sessions)::text || ':' || " +
+        "sum(input_tokens + output_tokens)::text " +
+        `from analytics.mart_daily_usage where day between '${days[0]}'::date and '${days[6]}'::date ` +
+        "group by day order by day",
+    )
+  )
+    .split("\n")
+    .filter((line) => line.trim() !== "");
+  record("the mart returned daily rows to compare", martDaily.length > 0, `${martDaily.length} days`);
+
+  const mismatches = [];
+  for (const line of martDaily) {
+    const [day, sessions, tokens] = line.split(":");
+    const api = byDay.get(day);
+    if (api === undefined) {
+      mismatches.push(`${day}: absent from /query`);
+      continue;
+    }
+    if (api.sessions !== Number(sessions))
+      mismatches.push(`${day}: sessions mart ${sessions} vs api ${api.sessions}`);
+    if (api.tokens !== Number(tokens))
+      mismatches.push(`${day}: tokens mart ${tokens} vs api ${api.tokens}`);
+  }
+  record(
+    `every mart day matches /query totals (${martDaily.length} days)`,
+    mismatches.length === 0,
+    mismatches.slice(0, 3).join(" | "),
+  );
+
+  // One project by ID. `groupBy: project` labels rows with the leaf NAME, and
+  // names collide (27 projects on this machine are called "1" — DECISIONS
+  // 2026-08-12 M3), so a label join would silently compare the wrong rows.
+  const project = await psql(
+    "select project_id from analytics.mart_daily_usage " +
+      `where day between '${days[0]}'::date and '${days[6]}'::date ` +
+      "group by 1 order by sum(sessions) desc limit 1",
+  );
+  const single = await queryApi({
+    metrics: ["sessions.count", "tokens.total"],
+    filters: [{ field: "project.id", op: "EQ", value: project }],
+    timeDimension: window,
+  });
+  const singleByDay = new Map(
+    (single.rows ?? []).map((row) => [
+      row.ts,
+      { sessions: Number(row["sessions.count"]), tokens: Number(row["tokens.total"]) },
+    ]),
+  );
+  const martSingle = (
+    await psql(
+      "select day::text || ':' || sessions || ':' || (input_tokens + output_tokens) " +
+        `from analytics.mart_daily_usage where project_id = '${project}' ` +
+        `and day between '${days[0]}'::date and '${days[6]}'::date order by 1`,
+    )
+  )
+    .split("\n")
+    .filter((line) => line.trim() !== "");
+
+  const single_mismatches = [];
+  for (const line of martSingle) {
+    const [day, sessions, tokens] = line.split(":");
+    const api = singleByDay.get(day);
+    if (api === undefined || api.sessions !== Number(sessions) || api.tokens !== Number(tokens))
+      single_mismatches.push(`${day}: mart ${sessions}/${tokens} vs api ${api?.sessions}/${api?.tokens}`);
+  }
+  record(
+    `one project's series matches /query filtered by id (${martSingle.length} days, ${project})`,
+    martSingle.length > 0 && single_mismatches.length === 0,
+    single_mismatches.slice(0, 3).join(" | "),
+  );
+}
+
+// ---------------------------------------------------------------- main
+
+try {
+  log(`mode: ${MODE} (marts read ${MODE === "analytics" ? "analytics.raw_*" : "the app schema"})`);
+  await clauseRawRowsExist();
+  const days = await busiestWeek();
+  await clauseBackfillIsIdempotent(days);
+  await clauseMartEqualsQueryTime(days);
+} catch (e) {
+  record("the acceptance run completed", false, e.message);
+}
+
+const passed = results.filter((r) => r.ok).length;
+console.log(`\n${passed}/${results.length} checks passed`);
+process.exit(passed === results.length ? 0 : 1);
