@@ -39,8 +39,7 @@ data:
 # (Pod Identity / External Secrets; see kubernetes-flux.md §AWS leg).
 #
 # A minted token — Gitea's, a registry's, AWS's — must NEVER land in a tracked
-# file. The privacy grep does not look for credentials, so that rule is
-# enforced by discipline and review, not by a script.
+# file. `pnpm privacy` blocks on one, sharing redact.ts's pattern list.
 apiVersion: v1
 kind: Secret
 metadata:

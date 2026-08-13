@@ -35,7 +35,12 @@ interface Pattern {
 // `d` (hasIndices) everywhere: a group-scoped pattern needs the group's exact
 // span. Searching the match for the captured TEXT instead would redact the
 // wrong half of `://pass:pass@host`.
-const PATTERNS: Pattern[] = [
+//
+// EXPORTED because `scripts/privacy-grep.mjs` imports it. The redactor scrubs
+// secrets at ingest; the tripwire refuses to let one be COMMITTED. Those are
+// the same question asked at two boundaries, and answering it from two copied
+// lists is how they drift — so there is one list, and this is it.
+export const SECRET_PATTERNS: Pattern[] = [
   { type: "aws-key", regex: /(?:A3T[A-Z0-9]|ABIA|ACCA|AKIA|ASIA)[0-9A-Z]{16}/gd },
   {
     type: "aws-key",
@@ -81,7 +86,7 @@ export interface RedactionResult<T> {
 export function redactString(input: string): { value: string; counts: Record<string, number> } {
   const counts: Record<string, number> = {};
   let value = input;
-  for (const pattern of PATTERNS) {
+  for (const pattern of SECRET_PATTERNS) {
     pattern.regex.lastIndex = 0;
     let out = "";
     let cursor = 0;

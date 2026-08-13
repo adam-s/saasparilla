@@ -32,6 +32,11 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+// IMPORTED, not copied. The redactor scrubs secrets at ingest and this refuses
+// to let one be committed — the same question at two boundaries, and two
+// copied lists is how they drift apart. Requires --experimental-strip-types,
+// which the `privacy` pnpm script passes.
+import { SECRET_PATTERNS } from "../apps/api/src/ingest/redact.ts";
 
 const HISTORY = process.argv.includes("--history");
 
@@ -160,6 +165,42 @@ const PATTERNS = [
   },
 ];
 
+/** Files whose JOB is to hold specimen secrets. A regex cannot tell a fake
+ *  token from a real one, so the suites that prove the redactor works would
+ *  otherwise flag themselves forever — and a tripwire that always fires is one
+ *  nobody reads.
+ *
+ *  Named individually with the reason, never a directory glob: a NEW file does
+ *  not get to join this list quietly. Everything here asserts ON the redaction
+ *  patterns, which is why it must contain what they match. */
+const SPECIMEN_FILES = new Set([
+  "apps/api/src/ingest/redact.ts", // defines the patterns; its source matches them
+  "apps/api/src/ingest/redact.test.ts",
+  "fixtures/pipeline/redaction-cases.json", // the shared redaction corpus
+  "apps/api/test/ingest.e2e.test.ts", // asserts redaction end to end
+  "services/scrubber/tests/test_redact.py", // the Python half of the same
+  "scripts/privacy-grep.mjs", // this file names the classes it looks for
+]);
+
+/** Known-fake VALUES, allow-listed by value rather than by file.
+ *
+ *  This is the tighter mechanism and the one to reach for first: exempting a
+ *  whole file turns the check off for everything else in it, so a real key
+ *  pasted into `support.ts` tomorrow would sail through. Allow-listing the
+ *  literal keeps the file protected and excuses only the string that is
+ *  provably not a secret. */
+const FAKE_VALUES = [
+  // AWS's OWN documented example key, from their published docs. It appears
+  // in every AWS tutorial on earth and unlocks nothing.
+  "AKIAIOSFODNN7EXAMPLE",
+  // The lab Postgres credential, already public in the tracked compose file
+  // and the .env.example the README tells you to copy. If this ever becomes
+  // a secret, it is the wrong secret and the fix is not here.
+  "saas:saas@",
+  // The universal placeholder pair, in prose and regex comments.
+  "user:pass@",
+];
+
 /** Files whose content is not shipped prose and would drown the report. */
 const SKIP = /^(pnpm-lock\.yaml|.*\.(png|jpg|jpeg|gif|webp|woff2?|ico|pdf))$/;
 
@@ -182,23 +223,31 @@ function trackedFiles() {
 /** Every blob that ever existed, deduped by oid. A file deleted three commits
  *  ago is still in what a push uploads. */
 function historyBlobs() {
-  const out = git(
-    "rev-list",
-    "--objects",
-    "--all",
-    "--filter=blob:limit=2m",
-    "--no-object-names",
-  );
-  const oids = out.split("\n").filter(Boolean);
+  // WITH object names. The first cut passed --no-object-names, which made the
+  // specimen-file exemption unmatchable in history mode: every historical
+  // version of the redaction corpus reported as a leak, 23 of them. A blob is
+  // only exempt if we know what it was CALLED.
+  const out = git("rev-list", "--objects", "--all", "--filter=blob:limit=2m");
+  const paths = new Map();
+  for (const line of out.split("\n")) {
+    if (line === "") continue;
+    const space = line.indexOf(" ");
+    if (space === -1) continue; // a commit or tree — no path, not a blob
+    const oid = line.slice(0, space);
+    if (!paths.has(oid)) paths.set(oid, new Set());
+    paths.get(oid).add(line.slice(space + 1));
+  }
   const blobs = [];
-  for (const oid of oids) {
+  for (const [oid, names] of paths) {
     let type;
     try {
       type = git("cat-file", "-t", oid).trim();
     } catch {
       continue;
     }
-    if (type === "blob") blobs.push(oid);
+    // A blob is a specimen if it EVER lived at a specimen path: the content is
+    // the corpus regardless of which commit we are looking at.
+    if (type === "blob") blobs.push({ oid, specimen: [...names].some((n) => SPECIMEN_FILES.has(n)) });
   }
   return blobs;
 }
@@ -207,10 +256,34 @@ const findings = [];
 const record = (where, line, id, text, why, severity = "block") =>
   findings.push({ where, line, id, text: text.slice(0, 120), why, severity });
 
+/** History mode has no path to compare, so `historyBlobs` resolves the
+ *  exemption and passes it in under this sentinel. */
+const SPECIMEN_MARKER = "\u0000specimen";
+
 function scan(where, content, names) {
   const lines = content.split("\n");
+  const specimen = where === SPECIMEN_MARKER || SPECIMEN_FILES.has(where);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+
+    // A CREDENTIAL. This is the class that matters from M9 on: `flux bootstrap
+    // gitea` mints a token, and `deploy/README.md` currently says token safety
+    // is "enforced by discipline and review, not by a script". It is now
+    // enforced by a script. The patterns come from redact.ts, so a pattern
+    // added for the ingest path protects the commit path on the same day.
+    if (!specimen)
+      for (const { type, regex } of SECRET_PATTERNS) {
+        regex.lastIndex = 0;
+        const found = regex.exec(line);
+        if (found !== null && !FAKE_VALUES.some((fake) => found[0].includes(fake)))
+          record(
+            where,
+            i + 1,
+            "credential",
+            `${type}: ${found[0].slice(0, 24)}…`,
+            `a ${type} — a committed credential is a rotated credential`,
+          );
+      }
     for (const pattern of PATTERNS) {
       pattern.re.lastIndex = 0;
       const match = pattern.re.exec(line);
@@ -251,7 +324,7 @@ console.log(`  pattern check    ${PATTERNS.length} patterns\n`);
 if (HISTORY) {
   const blobs = historyBlobs();
   console.log(`  scanning ${blobs.length} blob(s) across every commit…\n`);
-  for (const oid of blobs) {
+  for (const { oid, specimen } of blobs) {
     let content;
     try {
       content = git("cat-file", "-p", oid);
@@ -259,7 +332,7 @@ if (HISTORY) {
       continue;
     }
     if (content.includes("\0")) continue; // binary
-    scan(`blob ${oid.slice(0, 10)}`, content, names);
+    scan(specimen ? SPECIMEN_MARKER : `blob ${oid.slice(0, 10)}`, content, names);
   }
 } else {
   for (const file of trackedFiles()) {

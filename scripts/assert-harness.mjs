@@ -52,6 +52,18 @@ check(".claude/settings.json denies the irreversible", () => {
     if (!has(needle)) throw new Error(`missing deny for '${needle}'`);
   if ((s.permissions?.allow ?? []).length === 0)
     throw new Error("no read-only evidence commands allowed");
+
+  // The $comment is the FOURTH place the push policy is written (runbook,
+  // build-protocol, ci.md, here) and the one nothing else reads — so it is the
+  // one that goes stale silently. This does not try to parse prose; it checks
+  // the specific sentence that already went stale once: the comment claiming
+  // the repo has no remote, while push is allowed two lines below it.
+  const comment = String(s.$comment ?? "");
+  const claimsNoPush = /never push|no push|repo stays local|no remotes/i.test(comment);
+  const pushAllowed = (s.permissions?.allow ?? []).some((a) => a.includes("git push"));
+  if (claimsNoPush && pushAllowed)
+    throw new Error("$comment says the repo does not push, but `git push` is in allow");
+  if (comment.length < 40) throw new Error("$comment does not explain the guardrails");
 });
 
 check("every file under the 100-line cap is under it", () => {
