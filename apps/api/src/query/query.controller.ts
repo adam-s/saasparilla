@@ -76,6 +76,11 @@ export class QueryController {
       tz: this.queries.timezone,
       ...keyable,
     });
-    return this.cache.through(key, fresh, () => this.queries.execute(req, watermarkVersion));
+    return this.cache.through(
+      key,
+      fresh,
+      () => this.queries.execute(req, watermarkVersion),
+      "/query",
+    );
   }
 }

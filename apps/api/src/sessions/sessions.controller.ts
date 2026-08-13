@@ -74,8 +74,11 @@ export class SessionsController {
     const tz = this.queries.timezone;
     const watermarkVersion = await this.queries.watermarkVersion();
     const key = this.cache.key(watermarkVersion, { route: "GET /sessions", ...parsed, tz });
-    const page = await this.cache.through(key, params["fresh"] === "1", () =>
-      this.sessions.list(parsed, tz),
+    const page = await this.cache.through(
+      key,
+      params["fresh"] === "1",
+      () => this.sessions.list(parsed, tz),
+      "/sessions",
     );
     return { ...page, sessions: page.sessions.map(withActive) };
   }
@@ -90,7 +93,12 @@ export class SessionsController {
   ): Promise<{ session: SessionDetail & { active: boolean }; turns: TurnRow[] }> {
     const watermarkVersion = await this.queries.watermarkVersion();
     const key = this.cache.key(watermarkVersion, { route: "GET /sessions/:id", id });
-    const found = await this.cache.through(key, fresh === "1", () => this.sessions.detail(id));
+    const found = await this.cache.through(
+      key,
+      fresh === "1",
+      () => this.sessions.detail(id),
+      "/sessions/:id",
+    );
     return { ...found, session: withActive(found.session) };
   }
 

@@ -8,9 +8,12 @@ import { renderWithProviders, stubProm } from "@/test/render"
 
 afterEach(() => vi.unstubAllGlobals())
 
+// The offline exemplar is a web.* budget: both query budgets became
+// PromQL-measurable once query_duration_seconds started labelling the cache
+// outcome, and only the browser-measured ones are still offline.
 const BUDGETS = {
   "api.query.warm.p95_ms": 50,
-  "api.query.cold.p95_ms": 500,
+  "web.dom_nodes.scale_50_to_5k": 1.25,
   "pg.pool.waiting.max": 0,
   "kafka.consumer_lag.max": 1000,
 }
@@ -53,10 +56,10 @@ describe("BudgetsBoard", () => {
     stubProm({ budgets: BUDGETS })
     renderWithProviders(<BudgetsBoard />)
 
-    const row = await rowFor("api.query.cold.p95_ms")
+    const row = await rowFor("web.dom_nodes.scale_50_to_5k")
     expect(row.dataset.verdict).toBe("offline")
     expect(within(row).getByText(/needs bench run/)).toBeInTheDocument()
-    expect(within(row).getByText(/api-bench/)).toBeInTheDocument()
+    expect(within(row).getByText(/ui-spec/)).toBeInTheDocument()
   })
 
   it("names the milestone for a budget whose metric does not exist yet", async () => {

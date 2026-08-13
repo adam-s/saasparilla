@@ -29,16 +29,20 @@ export const BUDGET_QUERIES = {
   "api.query.warm.p95_ms": {
     kind: "promql",
     query:
-      '1000 * histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{route="/query"}[5m])))',
+      '1000 * histogram_quantile(0.95, sum by (le) (rate(query_duration_seconds_bucket{route="/query",outcome="warm"}[5m])))',
     unit: "ms",
-    note: "All /query requests. The cache serves the great majority, so this tracks the warm path; the cold path is the bench's job.",
+    note: "Cache-served /query requests only. Reading this off http_request_duration_seconds instead blends warm and cold, so the number tracks the caller's hit rate: 0.48 ms under a repeated-body flood, 124 ms under real dashboard traffic, same healthy process.",
   },
   "api.query.cold.p95_ms": {
-    kind: "offline",
-    // `fresh` is a request-body field, not a label, so no PromQL selector can
-    // separate the cache-bypassing requests from the rest. Pretending
-    // otherwise would put a confident number next to the wrong query.
-    measuredBy: "scripts/api-bench.mjs (query.cold scenario)",
+    kind: "promql",
+    // Was `offline` on the grounds that `fresh` is a body field, not a label.
+    // True, but the wrong conclusion: what the budget needs is not "did the
+    // caller ask for fresh" but "did the cache serve it", and query_duration_
+    // seconds carries exactly that as a label. A ratcheted budget that
+    // gated nothing now gates.
+    query:
+      '1000 * histogram_quantile(0.95, sum by (le) (rate(query_duration_seconds_bucket{route="/query",outcome="cold"}[5m])))',
+    unit: "ms",
   },
   "api.events.p99_ms": {
     kind: "promql",
@@ -58,7 +62,15 @@ export const BUDGET_QUERIES = {
   },
   "node.eventloop_lag.p99_ms": {
     kind: "promql",
-    query: "1000 * nodejs_eventloop_lag_p99_seconds",
+    // _max_seconds, not _p99_seconds, and max_over_time, not the instant
+    // value. prom-client RESETS this histogram on every collect, so each
+    // scrape reports only "since the last scrape" and any extra scraper (a
+    // verifier script, a curl) silently steals a window. Worse, a process
+    // blocked 400 ms out of every 600 ms reports p99 11 ms while serving
+    // load — the stall sits above the 99th percentile and disappears — but
+    // _max_seconds reads 406 ms. max ≥ p99, so this can only be stricter
+    // than the budget asks, never laxer.
+    query: "1000 * max_over_time(nodejs_eventloop_lag_max_seconds[{{range}}])",
     unit: "ms",
   },
   "pg.pool.waiting.max": {

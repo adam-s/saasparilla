@@ -13,7 +13,7 @@ import type Redis from "ioredis";
 import { createHash } from "node:crypto";
 import { LruTtl } from "core";
 import { canonicalJson } from "../common/canonical-json.ts";
-import { cacheHits, cacheMisses } from "../common/metrics/registry.ts";
+import { cacheHits, cacheMisses, queryDuration } from "../common/metrics/registry.ts";
 import { REDIS } from "../redis.ts";
 
 const LRU_ENTRIES = 500;
@@ -54,13 +54,26 @@ export class CacheService {
    * neither hit nor miss — a request that never consulted the cache must not
    * drag the hit ratio down.
    */
-  async through<T>(key: string, fresh: boolean, compute: () => Promise<T>): Promise<T> {
+  async through<T>(
+    key: string,
+    fresh: boolean,
+    compute: () => Promise<T>,
+    route: string,
+  ): Promise<T> {
+    const done = queryDuration.startTimer();
     if (!fresh) {
       const cached = await this.read(key);
-      if (cached !== null) return JSON.parse(cached) as T;
+      if (cached !== null) {
+        const value = JSON.parse(cached) as T;
+        done({ route, outcome: "warm" });
+        return value;
+      }
     }
     const value = await compute();
     await this.write(key, JSON.stringify(value));
+    // `fresh` skipped the read, so it never had a chance to be warm — it is
+    // cold by construction and belongs with the other cold observations.
+    done({ route, outcome: "cold" });
     return value;
   }
 

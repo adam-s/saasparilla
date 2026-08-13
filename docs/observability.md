@@ -50,6 +50,7 @@ system-design flex.)
 | `ingest_lag_seconds` | gauge | — | now − newest transcript mtime ingested |
 | `events_received_total` / `events_deduped_total` | counter | type | idempotency visibility |
 | `query_cache_hits_total` / `query_cache_misses_total` | counter | tier | cache effectiveness; tier is `lru` or `redis` |
+| `query_duration_seconds` | histogram | route, outcome | the ONLY source for the warm/cold p95 budgets — outcome is `warm` or `cold`; `http_request_duration_seconds` blends them and its value tracks the caller's hit rate, not the server |
 | `rate_limited_total` | counter | — | 429 visibility |
 | `pg_pool_{total,idle,waiting}` | gauge | — | resource management |
 | `bullmq_jobs_{waiting,active,failed}` | gauge | queue | the job spine's health; failed>0 is a red tile |

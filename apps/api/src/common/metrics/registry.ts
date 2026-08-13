@@ -100,6 +100,22 @@ export const cacheMisses = new Counter({
   registers: [registry],
 });
 
+/**
+ * Server time for a read-through route, split by whether the cache served it.
+ * `http_request_duration_seconds` cannot answer the warm-vs-cold budgets:
+ * `fresh` is a body field, not a label, and a p95 over all /query traffic is
+ * a blend whose value depends on the caller's hit rate — it read 0.48 ms
+ * under a stress flood of one repeated body and 124 ms under real dashboard
+ * traffic, from the same healthy process.
+ */
+export const queryDuration = new Histogram({
+  name: "query_duration_seconds",
+  help: "Read-through route server time by cache outcome",
+  labelNames: ["route", "outcome"],
+  buckets: [0.0005, 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5],
+  registers: [registry],
+});
+
 export const rateLimited = new Counter({
   name: "rate_limited_total",
   help: "Requests rejected with 429",

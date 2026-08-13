@@ -41,6 +41,7 @@ export const METRIC_CATALOG: CatalogEntry[] = [
   { name: "events_deduped_total", type: "counter", labels: ["type"], owner: "api", status: "live" },
   { name: "query_cache_hits_total", type: "counter", labels: ["tier"], owner: "api", status: "live" },
   { name: "query_cache_misses_total", type: "counter", labels: ["tier"], owner: "api", status: "live" },
+  { name: "query_duration_seconds", type: "histogram", labels: ["route", "outcome"], owner: "api", status: "live" },
   { name: "rate_limited_total", type: "counter", labels: [], owner: "api", status: "live" },
   { name: "pg_pool_total", type: "gauge", labels: [], owner: "api", status: "live" },
   { name: "pg_pool_idle", type: "gauge", labels: [], owner: "api", status: "live" },

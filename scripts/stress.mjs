@@ -23,7 +23,6 @@ import {
   loadBudgets,
   parseArgs,
   scrape,
-  sum,
   windowQuantile,
   writeArtifact,
 } from "./lib/obs.mjs";
@@ -63,18 +62,43 @@ const eventBody = (n) =>
   });
 
 /**
- * Poll /metrics during the run so pool saturation is caught WHILE it happens:
- * pg_pool_waiting is a gauge, and reading it after the load has drained shows
- * a calm zero no matter how bad the middle was.
+ * Poll /metrics during the run so transient damage is caught WHILE it happens.
+ * Both sampled signals are destroyed by reading them after the load drains:
+ *   pg_pool_waiting is a gauge — it shows a calm zero once the queue empties;
+ *   the event-loop lag family is a histogram prom-client RESETS on every
+ *   collect, so each value covers only "since the last scrape". Scraping at
+ *   all (this sampler does, 4×/s) leaves the post-run scrape reporting an
+ *   idle window — 11 ms whether the run served 600k requests or none.
+ *
+ * We sample _max_seconds, not _p99_seconds, for the budget named
+ * node.eventloop_lag.p99_ms. Measured on a process deliberately blocked
+ * 400 ms out of every 600 ms: idle it reports p99 403 ms, but under load the
+ * window fills with fast samples and the same p99 reads 11 ms — the stall
+ * falls above the 99th percentile and vanishes. _max_seconds reads 406 ms in
+ * both. Since max ≥ p99 by definition, asserting max can never pass a run
+ * whose p99 breached; it can only be stricter, which is the safe direction.
+ *
+ * The 1 s interval is the lag signal's, not the pool's: every scrape RESETS
+ * the histogram, so scraping 4×/s chops the run into windows narrow enough
+ * to fall between stalls — at 250 ms the same blocked process was caught by
+ * 1 sample in 11, at 1 s by 6 of 6. The pool gauge would prefer the finer
+ * cadence, but pool saturation under a sustained load lasts well over a
+ * second, while a stall need not.
  */
-function samplePoolWaiting(intervalMs = 250) {
-  let max = 0;
+function sampleDuringRun(intervalMs = 1000) {
+  let poolMax = 0;
+  let lagMaxMs = null;
+  let samples = 0;
   let stopped = false;
   const loop = (async () => {
     while (!stopped) {
       try {
-        const waiting = gauge(await scrape(API), "pg_pool_waiting");
-        if (waiting !== null && waiting > max) max = waiting;
+        const text = await scrape(API);
+        samples += 1;
+        const waiting = gauge(text, "pg_pool_waiting");
+        if (waiting !== null && waiting > poolMax) poolMax = waiting;
+        const lag = ms(gauge(text, "nodejs_eventloop_lag_max_seconds"));
+        if (lag !== null && (lagMaxMs === null || lag > lagMaxMs)) lagMaxMs = lag;
       } catch {
         /* a missed sample is not a failure */
       }
@@ -85,10 +109,23 @@ function samplePoolWaiting(intervalMs = 250) {
     async stop() {
       stopped = true;
       await loop;
-      return max;
+      return { poolMax, lagMaxMs, samples };
     },
   };
 }
+
+/** A distinct /query body per call, every one the same byte length. */
+const coldQueryBody = (n) => {
+  const day = (offset) => String((offset % 28) + 1).padStart(2, "0");
+  return JSON.stringify({
+    ...QUERY_BODY,
+    timeDimension: {
+      granularity: "week",
+      start: `2026-01-${day(n)}`,
+      end: `2026-12-${day(Math.floor(n / 28))}`,
+    },
+  });
+};
 
 async function load(request, { connections = 10, duration = DURATION } = {}) {
   return autocannon({ url: API, connections, duration, requests: [request] });
@@ -104,6 +141,28 @@ const SCENARIOS = {
     };
     const result = await load(request);
     return { result, budgets: ["api.query.warm.p95_ms"], route: "/query" };
+  },
+
+  // Every other scenario repeats one body and so measures the cache. This one
+  // exists to make api.query.cold.p95_ms gate something: without it the budget
+  // was ratcheted 500→100 while no asserting layer read it at all.
+  "cold-heavy": async () => {
+    // Fixed-width bodies (autocannon reuses the initial content-length) with
+    // 28 × 28 distinct windows — far past the 500-entry LRU within a run, so
+    // essentially every request misses and is timed as cold.
+    let n = 0;
+    const request = {
+      method: "POST",
+      path: "/query",
+      headers: JSON_HEADERS,
+      body: coldQueryBody(0),
+      setupRequest: (request) => {
+        request.body = coldQueryBody(++n);
+        return request;
+      },
+    };
+    const result = await load(request);
+    return { result, budgets: ["api.query.cold.p95_ms"], route: "/query" };
   },
 
   "ingest-heavy": async () => {
@@ -224,9 +283,9 @@ const report = { label: LABEL, api: API, startedAt: RUN_AT, durationSeconds: DUR
 for (const name of names) {
   console.log(`\n▸ ${name}`);
   const before = await scrape(API);
-  const poolSampler = samplePoolWaiting();
+  const sampler = sampleDuringRun();
   const { result, extra, budgets: budgetIds, route, storm } = await SCENARIOS[name]();
-  const poolWaitingMax = await poolSampler.stop();
+  const { poolMax: poolWaitingMax, lagMaxMs, samples: lagSamples } = await sampler.stop();
   const after = await scrape(API);
 
   const routeMatch = { route: route.replace(/\//g, "\\/") };
@@ -234,7 +293,23 @@ for (const name of names) {
   const observed = {
     requests,
     throughputPerSec: Number(result.requests.average.toFixed(1)),
-    p95Ms: ms(windowQuantile(before, after, "http_request_duration_seconds", 0.95, routeMatch)),
+    // The warm budget reads query_duration_seconds{outcome="warm"}, not the
+    // blended HTTP histogram: every scenario here repeats one body, so a
+    // /query p95 over ALL requests is ~100 % cache hits and would report a
+    // flattering number that real traffic never sees.
+    p95Ms: ms(
+      windowQuantile(before, after, "query_duration_seconds", 0.95, {
+        ...routeMatch,
+        outcome: "warm",
+      })
+    ),
+    coldP95Ms: ms(
+      windowQuantile(before, after, "query_duration_seconds", 0.95, {
+        ...routeMatch,
+        outcome: "cold",
+      })
+    ),
+    httpP95Ms: ms(windowQuantile(before, after, "http_request_duration_seconds", 0.95, routeMatch)),
     p99Ms: ms(windowQuantile(before, after, "http_request_duration_seconds", 0.99, routeMatch)),
     eventsP99Ms: ms(
       windowQuantile(before, after, "http_request_duration_seconds", 0.99, {
@@ -252,7 +327,10 @@ for (const name of names) {
     }),
     totalRequests: delta(before, after, "http_requests_total", { status: ".*" }),
     rateLimited: delta(before, after, "rate_limited_total"),
-    eventLoopLagP99Ms: ms(gauge(after, "nodejs_eventloop_lag_p99_seconds")),
+    // Worst 250 ms window observed DURING the run, not the idle window after
+    // it (see sampleDuringRun) — the post-run scrape reads 11 ms regardless.
+    eventLoopLagP99Ms: lagMaxMs,
+    eventLoopLagSamples: lagSamples,
     poolWaitingMax,
     cacheHits: delta(before, after, "query_cache_hits_total"),
     cacheMisses: delta(before, after, "query_cache_misses_total"),
@@ -285,7 +363,8 @@ for (const name of names) {
     `${name}: node.eventloop_lag.p99_ms ≤ ${budgets["node.eventloop_lag.p99_ms"]}`,
     observed.eventLoopLagP99Ms !== null &&
       observed.eventLoopLagP99Ms <= budgets["node.eventloop_lag.p99_ms"],
-    `${show(observed.eventLoopLagP99Ms)} ms`
+    `worst ${show(observed.eventLoopLagP99Ms)} ms (max lag, the conservative` +
+      ` bound on p99) across ${lagSamples} in-run samples`
   );
   record(
     `${name}: pg.pool.waiting.max ≤ ${budgets["pg.pool.waiting.max"]}`,
@@ -293,8 +372,13 @@ for (const name of names) {
     `peak ${poolWaitingMax} waiting (sampled during the run)`
   );
 
+  const BUDGET_SOURCE = {
+    "api.events.p99_ms": "eventsP99Ms",
+    "api.query.warm.p95_ms": "p95Ms",
+    "api.query.cold.p95_ms": "coldP95Ms",
+  };
   for (const id of budgetIds) {
-    const value = id === "api.events.p99_ms" ? observed.eventsP99Ms : observed.p95Ms;
+    const value = observed[BUDGET_SOURCE[id]];
     record(
       `${name}: ${id} ≤ ${budgets[id]}`,
       value !== null && value <= budgets[id],

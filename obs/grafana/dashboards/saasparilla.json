@@ -503,6 +503,39 @@
           "expr": "sum(rate(events_deduped_total[5m]))"
         }
       ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Query p95: warm vs cold (the two budgets)",
+      "description": "Cache-served vs cache-missing /query. http_request_duration_seconds blends them, so its p95 tracks the caller hit rate rather than the server.",
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 26
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "warm p95",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(query_duration_seconds_bucket{route=\"/query\",outcome=\"warm\"}[5m])))"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "cold p95",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(query_duration_seconds_bucket{route=\"/query\",outcome=\"cold\"}[5m])))"
+        }
+      ]
     }
   ]
 }

@@ -5,8 +5,15 @@ description: Audit the observability system itself — every catalog metric pres
 
 # obs-verify — audit the observability system itself
 
-Four checks, in order. Scope note: the app must never *need* the obs stack —
-"dashboard fine with obs down" is ui-spec's check, not this skill's.
+Five checks, in order.
+
+## 0. Isolation — the app must never NEED the obs stack
+
+`pnpm obs:acceptance` (needs the API on :3001 and Prometheus UP first): it
+stops the obs compose project, asserts Prometheus is gone and the API still
+serves /metrics, runs `ui-spec` against the obs-less stack, then restores the
+stack and waits for every target to come back up. This is
+06-verification.md §Obs's "automated" clause; it exits 1 on any failure.
 
 ## 1. Stack + targets
 

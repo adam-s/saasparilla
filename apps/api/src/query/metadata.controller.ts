@@ -77,10 +77,12 @@ export class MetadataController {
       end,
       tz,
     });
-    return this.cache.through(key, params["fresh"] === "1", async () => ({
-      tree: await this.projects.tree(start, end, mode, tz),
-      mode,
-    }));
+    return this.cache.through(
+      key,
+      params["fresh"] === "1",
+      async () => ({ tree: await this.projects.tree(start, end, mode, tz), mode }),
+      "/metadata/projects",
+    );
   }
 
   @Get("features")
