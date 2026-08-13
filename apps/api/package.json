@@ -9,7 +9,8 @@
     "migrate": "node --env-file-if-exists=.env --experimental-strip-types migrations/migrate.ts",
     "ingest": "nest build && node --env-file-if-exists=.env dist/ingest/ingest-cli.js",
     "build": "nest build",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "digest": "nest build && node --env-file-if-exists=.env dist/llm/digest-cli.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.116.0",

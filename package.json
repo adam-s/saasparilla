@@ -13,6 +13,7 @@
     "migrate": "pnpm --filter api migrate",
     "seed": "node --experimental-strip-types tools/seed.ts",
     "ingest": "pnpm --filter api ingest",
+    "digest": "pnpm --filter api digest",
     "ui-spec": "node scripts/ui-spec.mjs",
     "obs:up": "node scripts/obs.mjs up",
     "obs:down": "node scripts/obs.mjs down",

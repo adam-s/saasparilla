@@ -120,6 +120,18 @@ describe("digestPrompt", () => {
     expect(prompt).toContain("exactly 5 bullets");
     expect(prompt).toContain("no heading");
   });
+
+  it("warns that focus time does not sum across projects", () => {
+    // A real dry run showed 67.4h total against 71.4h of parts — correct
+    // (overlapping activity merges) but it reads as a contradiction, and a
+    // model asked to report what changed will report the arithmetic instead.
+    // Collapsed, because the note wraps across lines in the rendered prompt.
+    const flat = digestPrompt(INPUT).replace(/\s+/g, " ");
+    expect(flat).toContain("focus time merges overlapping activity");
+    // @3's wording, not @2's: "do not report it as a discrepancy" made the
+    // model spend a bullet saying it was not one.
+    expect(flat).toContain("not worth a bullet — do not mention it");
+  });
 });
 
 describe("askAnswerPrompt", () => {
@@ -138,7 +150,7 @@ describe("prompt versions", () => {
   it("are stated, so every audit row attributes an answer to a wording", () => {
     // These are the values written to llm_calls.prompt_version. Changing a
     // template without bumping one makes every historical row a lie.
-    expect(DIGEST_PROMPT_VERSION).toBe("digest@1");
+    expect(DIGEST_PROMPT_VERSION).toBe("digest@3");
     expect(ASK_PROMPT_VERSION).toBe("ask@1");
   });
 });

@@ -49,7 +49,11 @@ export interface DigestInput {
   projects: DigestProject[];
 }
 
-export const DIGEST_PROMPT_VERSION = "digest@1";
+// @2 added the focus-time note; @3 reworded it after a live run showed the
+// model spending a bullet on it. Bumped each time because the rendered text
+// changed, which is the rule: `llm_calls.prompt_version` is only worth
+// recording if it actually identifies the wording that produced an answer.
+export const DIGEST_PROMPT_VERSION = "digest@3";
 
 const usd = (value: number | null): string => (value === null ? "unknown" : `$${value.toFixed(2)}`);
 const hours = (seconds: number): string => `${(seconds / 3600).toFixed(1)}h`;
@@ -98,6 +102,17 @@ export function digestPrompt(input: DigestInput): string {
   }
 
   lines.push(
+    "",
+    // Without this, the totals look self-contradictory: focus time merges
+    // overlapping tool activity, so the total is LESS than the projects added
+    // up (a real run showed 67.4h total against 71.4h of parts).
+    //
+    // @2 said "do not report it as a discrepancy" and the model spent a whole
+    // bullet explaining that it was not one — measured on a live run. Saying
+    // "do not mention it" is the version that actually buys back the bullet.
+    "Note: focus time merges overlapping activity, so the total is not the sum",
+    "of the projects. That is expected and is not worth a bullet — do not",
+    "mention it.",
     "",
     "Write exactly 5 bullets, one line each, in the register of an engineering",
     "status report: specific, quantified, no praise and no filler. Lead with what",
