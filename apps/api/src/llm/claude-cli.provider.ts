@@ -29,24 +29,6 @@ function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return copy;
 }
 
-/** Fence-strip then brace-slice. The CLI returns prose around JSON often
- *  enough that a bare JSON.parse is a coin flip; this is the pattern proven in
- *  ~/Projects/job-hunter/scripts/extract-facets.mjs. Only needed on the
- *  no-schema path — with a schema the object arrives already parsed. */
-export function extractJson(text: string): unknown {
-  let body = (text ?? "").trim();
-  const fenced = body.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (fenced?.[1] !== undefined) body = fenced[1].trim();
-  const open = body.indexOf("{");
-  const close = body.lastIndexOf("}");
-  if (open >= 0 && close > open) body = body.slice(open, close + 1);
-  try {
-    return JSON.parse(body);
-  } catch {
-    return null;
-  }
-}
-
 interface CliEnvelope {
   is_error?: boolean;
   api_error_status?: unknown;

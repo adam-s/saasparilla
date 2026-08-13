@@ -25,9 +25,9 @@ export const pgUrl = (database: string): string => BASE_PG.replace(/\/[^/]+$/, `
 /** A dedicated logical Redis DB: db 0 is the dev stack's, and sharing it let a
  * persisted BullMQ job scheduler and a previous run's cache entries reach the
  * assertions. Registry (keep current — a collision looks like flake): 0 dev ·
- * 9 llm-e2e · 10 pipeline-drills · 11 pipeline-e2e · 12 shutdown-e2e ·
- * 13 metrics-e2e · 14 http-e2e · 15 query-e2e. Take the next free one DOWN
- * from 15. */
+ * 5 ask-ratelimit · 6 ask-e2e · 7 ask-evals · 8 digest-e2e · 9 llm-e2e · 10 pipeline-drills ·
+ * 11 pipeline-e2e · 12 shutdown-e2e · 13 metrics-e2e · 14 http-e2e ·
+ * 15 query-e2e. Take the next free one DOWN from 15. */
 export const redisUrl = (index: number): string => `${BASE_REDIS.replace(/\/\d+$/, "")}/${index}`;
 
 export interface TestApp {
@@ -46,6 +46,11 @@ export async function bootTestApp(options: {
   redisDb: number;
   env?: Record<string, string>;
   seed?: (pool: Pool) => Promise<void>;
+  /** DI overrides applied to the real AppModule — the way to put a mock behind
+   *  the WHOLE application (controller, guards, filters) instead of behind a
+   *  hand-built service that skips the HTTP layer. `/ask` needs it: its route
+   *  must be exercised without any path that could reach a live model. */
+  overrides?: { provide: unknown; useValue: unknown }[];
 }): Promise<TestApp> {
   const url = pgUrl(options.database);
   const admin = new Pool({ connectionString: BASE_PG });
@@ -71,7 +76,10 @@ export async function bootTestApp(options: {
   const pool = new Pool({ connectionString: url });
   if (options.seed !== undefined) await options.seed(pool);
 
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  let builder = Test.createTestingModule({ imports: [AppModule] });
+  for (const override of options.overrides ?? [])
+    builder = builder.overrideProvider(override.provide).useValue(override.useValue);
+  const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication({ bodyParser: false });
   configureApp(app);
   await app.init();

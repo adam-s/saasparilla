@@ -10,7 +10,8 @@
     "ingest": "nest build && node --env-file-if-exists=.env dist/ingest/ingest-cli.js",
     "build": "nest build",
     "start": "node dist/main.js",
-    "digest": "nest build && node --env-file-if-exists=.env dist/llm/digest-cli.js"
+    "digest": "nest build && node --env-file-if-exists=.env dist/llm/digest-cli.js",
+    "ask": "nest build && node --env-file-if-exists=.env dist/llm/ask-cli.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.116.0",

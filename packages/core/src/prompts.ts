@@ -124,6 +124,11 @@ export function digestPrompt(input: DigestInput): string {
 
 // ---------------------------------------------------------------- ask
 
+// Still @1 although T12.2 edited the text and the schema. The bump rule exists
+// so no stored row misdescribes the wording that produced it, and T12.0 shipped
+// this prompt without ever calling a model with it: `select ... from llm_calls`
+// carried zero ask rows when the edit was made. Nothing to protect, so no
+// version history is manufactured. Every edit from here bumps.
 export const ASK_PROMPT_VERSION = "ask@1";
 
 /** Fields the MODEL chooses. `limit`, `cursor` and `fresh` are ours: letting a
@@ -131,7 +136,7 @@ export const ASK_PROMPT_VERSION = "ask@1";
 export interface AskQueryDraft {
   metrics: string[];
   groupBy: string | null;
-  timeDimension: { granularity: string; start: string; end: string };
+  timeDimension: { granularity: string | null; start: string; end: string };
   filters: { field: string; op: string; value: string }[];
 }
 
@@ -144,7 +149,12 @@ const FILTER_FIELDS = [
   "session.started_at",
   "tool.name",
 ] as const;
-const FILTER_OPS = ["EQ", "IN", "GTE", "LTE", "DESCENDANT_OF"] as const;
+/** No `IN`. The server's validator requires an ARRAY value for it while this
+ *  schema's `value` is a string, so a model obeying the schema would emit a
+ *  filter the server then rejects — two descriptions of one contract that
+ *  disagree. EQ says the same thing for a single value, and dropping the op is
+ *  cheaper than widening `value` to a union every provider must handle. */
+const FILTER_OPS = ["EQ", "GTE", "LTE", "DESCENDANT_OF"] as const;
 const GRANULARITIES = ["hour", "day", "week", "month"] as const;
 
 /** The JSON Schema the provider enforces. On the claude-cli path this is
@@ -174,7 +184,11 @@ export function askSchema(catalog: readonly PromptMetric[]): Record<string, unkn
         additionalProperties: false,
         required: ["granularity", "start", "end"],
         properties: {
-          granularity: { type: "string", enum: [...GRANULARITIES] },
+          // null is a REAL answer here, not an omission: it collapses the
+          // window to one row per group, which is what a ranking question
+          // ("which project cost the most") wants. Without it the model must
+          // pick a bucket and the ranking arrives as 30 rows per project.
+          granularity: { type: ["string", "null"], enum: [...GRANULARITIES, null] },
           start: { type: "string", description: "inclusive YYYY-MM-DD" },
           end: { type: "string", description: "inclusive YYYY-MM-DD" },
         },
@@ -220,7 +234,10 @@ export function askQueryPrompt(
     "",
     `Today is ${today}. Dates are inclusive YYYY-MM-DD.`,
     'If the question names no period, use the last 30 days ending today, granularity "day".',
+    "Set granularity null for a total or a ranking over the whole window; use a",
+    "bucket only when the question asks how something changed over time.",
     "Set groupBy only when the question asks to compare across that dimension.",
+    "A metric can only be grouped by the dimensions listed beside it above.",
     "",
     "QUESTION",
     question,

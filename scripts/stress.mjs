@@ -264,6 +264,29 @@ for (const name of names)
     process.exit(2);
   }
 
+// Since M8's /ask calls a model, the rate-limit storm is only safe against a
+// server with no provider. Ten admitted asks per minute is twenty `claude`
+// invocations — plan spend, minutes of wall clock, and a "load test" measuring
+// a subprocess. Refused rather than throttled: the operator picks how the API
+// starts, and this says exactly what to change.
+if (names.includes("rate-limit-storm")) {
+  const features = await fetch(`${API}/metadata/features`)
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+  if (features === null) {
+    console.error(`stress: ${API}/metadata/features did not answer — cannot tell if /ask is live.`);
+    process.exit(1);
+  }
+  if (features.llm === true) {
+    console.error(
+      `stress: the API has a live LLM provider ('${features.llmProvider}'), and the ` +
+        "rate-limit-storm scenario floods POST /ask. Restart it with LLM_PROVIDER=none, " +
+        "or run --scenario without rate-limit-storm."
+    );
+    process.exit(1);
+  }
+}
+
 const report = { label: LABEL, api: API, startedAt: RUN_AT, durationSeconds: DURATION, scenarios: [] };
 
 for (const name of names) {
@@ -303,10 +326,11 @@ for (const name of names) {
       })
     ),
     serverErrors: delta(before, after, "http_requests_total", { status: "5.." }),
-    // 503 LLM_UNAVAILABLE from /ask is a documented answer, not a fault: no
-    // provider is configured until M8. Counted separately and named in the
-    // output rather than quietly folded into the error rate — when M8 lands
-    // this number goes to zero on its own.
+    // 503 LLM_UNAVAILABLE from /ask is a documented answer, not a fault. Since
+    // M8 it is also GUARANTEED rather than incidental: the preflight above
+    // refuses to storm an API that has a provider, so every /ask in a stress
+    // run is a no-provider 503 by construction. Counted separately and named
+    // in the output rather than quietly folded into the error rate.
     askUnavailable: delta(before, after, "http_requests_total", {
       route: "\\/ask",
       status: "503",
@@ -349,7 +373,7 @@ for (const name of names) {
     errorRate <= budgets["api.error_rate_5xx"],
     `${faults} of ${observed.totalRequests} responses were faults` +
       (observed.askUnavailable > 0
-        ? ` (excluding ${observed.askUnavailable} × 503 LLM_UNAVAILABLE from /ask — no provider until M8)`
+        ? ` (excluding ${observed.askUnavailable} × 503 LLM_UNAVAILABLE from /ask — the run requires LLM_PROVIDER=none)`
         : "")
   );
   record(

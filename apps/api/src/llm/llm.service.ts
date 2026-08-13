@@ -9,7 +9,7 @@ import { PG_POOL } from "../db.ts";
 import { ClaudeCliProvider } from "./claude-cli.provider.ts";
 import { AnthropicApiProvider } from "./anthropic-api.provider.ts";
 import type { CompleteOptions, Completion, LlmProvider, ProviderName } from "./provider.ts";
-import { LlmError, resolveProvider } from "./provider.ts";
+import { LLM_PROVIDER, LlmError, resolveProvider } from "./provider.ts";
 
 /** Error text is diagnostic, never content — but a provider could echo the
  *  prompt into its message, so it is truncated on the way to storage. */
@@ -31,13 +31,15 @@ export class LlmService {
 
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
-    // @Optional() because Nest has nothing to inject here: the parameter
-    // exists for tests, which construct the service directly with a mock.
-    @Optional() provider?: LlmProvider,
+    // Null in production (LlmModule registers it so) — the parameter exists for
+    // tests, which either construct the service directly with a mock or
+    // override LLM_PROVIDER to put one behind the whole application.
+    // @Optional() keeps direct construction working with the argument omitted.
+    @Optional() @Inject(LLM_PROVIDER) provider?: LlmProvider | null,
   ) {
     // An injected provider (the tests' mock) is authoritative — including its
     // own name, so a mocked run reports the provider it is pretending to be.
-    if (provider !== undefined) {
+    if (provider !== undefined && provider !== null) {
       this.provider = provider;
       this.resolved = provider.name;
       return;

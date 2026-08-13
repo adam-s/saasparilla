@@ -44,8 +44,21 @@ export class ApiError extends HttpException {
     readonly code: ErrorCode,
     message: string,
     readonly details?: Record<string, unknown>,
+    /** Overrides the code's default status. Exactly one caller needs it:
+     *  03-api.md gives `/ask` a **422** VALIDATION when the MODEL's query fails
+     *  validation — the same code, a different status, because the client's own
+     *  request was fine and retrying it verbatim is reasonable. */
+    status?: number,
   ) {
-    super({ error: { code, message, ...(details === undefined ? {} : { details }) } }, STATUS[code]);
+    super(
+      { error: { code, message, ...(details === undefined ? {} : { details }) } },
+      status ?? STATUS[code],
+    );
+    // HttpException derives `.message` from the response object, and ours nests
+    // the message under `error` — so without this every ApiError reports
+    // "Api Error" to a log, to a catch block, and to /ask's re-prompt, which
+    // feeds the rejection reason back to the model.
+    this.message = message;
   }
 }
 

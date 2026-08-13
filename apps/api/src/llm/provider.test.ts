@@ -5,8 +5,8 @@
 // digest and Ask panels on that answer alone. A resolver that says yes when
 // the process cannot reach a model produces two panels whose endpoints 503.
 import { describe, expect, it } from "vitest";
-import { extractJson, modelsUsed } from "./claude-cli.provider.ts";
-import { resolveProvider } from "./provider.ts";
+import { modelsUsed } from "./claude-cli.provider.ts";
+import { extractJson, resolveProvider } from "./provider.ts";
 
 const no = () => false;
 const yes = () => true;

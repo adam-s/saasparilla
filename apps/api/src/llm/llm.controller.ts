@@ -4,12 +4,13 @@
 // digest history readable without one, and "none yet" is `{ digest: null }` —
 // never a 404, never an error. `/ask` needs a live provider and says so with
 // 503 LLM_UNAVAILABLE rather than pretending.
-import { Body, Controller, Get, Inject, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Inject, Post, UseGuards } from "@nestjs/common";
 import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import type { Pool } from "pg";
 import { ApiError } from "../common/errors.ts";
 import { RateLimit, RateLimitGuard } from "../common/rate-limit.guard.ts";
 import { PG_POOL } from "../db.ts";
+import { AskService, type AskResult } from "./ask.service.ts";
 import { LlmService } from "./llm.service.ts";
 
 export interface Digest {
@@ -27,6 +28,7 @@ const ALLOWED_ASK_FIELDS = new Set(["question"]);
 export class LlmController {
   constructor(
     private readonly llm: LlmService,
+    private readonly asks: AskService,
     @Inject(PG_POOL) private readonly pool: Pool,
   ) {}
 
@@ -58,10 +60,13 @@ export class LlmController {
   }
 
   @Post("ask")
+  @HttpCode(200) // 03-api.md documents 200, not Nest's POST default of 201
   @RateLimit(10) // 03-api.md gives /ask its own, tighter window: model calls cost
   @ApiOperation({ summary: "Natural-language question → answer + the /query body that backs it" })
+  @ApiResponse({ status: 200, description: "{ answer, query, rows }" })
+  @ApiResponse({ status: 422, description: "VALIDATION when the model's query fails validation" })
   @ApiResponse({ status: 503, description: "LLM_UNAVAILABLE when no provider resolved" })
-  ask(@Body() body: Record<string, unknown>): never {
+  async ask(@Body() body: Record<string, unknown>): Promise<AskResult> {
     if (typeof body !== "object" || body === null || Array.isArray(body))
       throw new ApiError("VALIDATION", "Body must be a JSON object.");
     for (const key of Object.keys(body)) {
@@ -76,12 +81,10 @@ export class LlmController {
         field: "question",
       });
 
-    // T12.2 replaces this body with the two-call translate-then-answer flow.
-    // Validation above is already the contract's, so the shape of a bad
-    // request does not change when the feature lands.
-    throw new ApiError(
-      "LLM_UNAVAILABLE",
-      `No LLM provider is available (resolved '${this.llm.providerName}'). Ask is disabled; every other endpoint works unchanged.`,
-    );
+    // The 503 for a missing provider is raised inside AskService, not here:
+    // `pnpm ask` and the MCP plane reach the same service without passing
+    // through this controller, and a guard only the HTTP path runs is a guard
+    // the other callers do not have.
+    return this.asks.ask(question);
   }
 }

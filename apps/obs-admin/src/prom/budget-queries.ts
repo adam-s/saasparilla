@@ -27,7 +27,8 @@ type BudgetId = Exclude<keyof typeof budgets, "$comment">
  * THE meaning of api.error_rate_5xx, shared by the budget row and the
  * Section-1 tile — review 3 found the same page showing 0% PASS on the row
  * and a red 0.004% on the tile, because only the row subtracted /ask's
- * documented 503 LLM_UNAVAILABLE (no provider until M8; stress.mjs makes the
+ * documented 503 LLM_UNAVAILABLE (raised whenever the API runs without a
+ * provider, which since M8 is what a stress run REQUIRES; stress.mjs makes the
  * same subtraction — grep askUnavailable). One budget id, one expression.
  *
  * `or vector(0)` on the numerator terms: zero 5xx is a NUMBER (0), not an

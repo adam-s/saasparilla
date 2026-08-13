@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "about": [
+    "The /ask eval set (06-verification.md §LLM, IMPLEMENTATION §T12.2). Ten canned",
+    "questions, each with the query shape a correct translation produces and the",
+    "substance the answer must be able to draw on.",
+    "",
+    "Run by apps/api/test/ask-evals.test.ts against the fixture seed defined there,",
+    "with the model MOCKED — the spec's own instruction ('with the mock: … the /ask",
+    "eval set passes on fixtures'). What that proves is not that the model chose the",
+    "right query, which only the live smoke can show, but that every shape a correct",
+    "translation would produce survives the server end to end: the validator accepts",
+    "it, the executor returns rows for it, and those rows actually contain the facts",
+    "the question asked for. A shape the catalog can no longer express fails here.",
+    "",
+    "`query` is what the model is scripted to return AND what the executed body is",
+    "asserted to be. `expect.rows` is a floor, never zero — a case that matched",
+    "nothing would agree with any implementation. `expect.answerEvidence` strings",
+    "must all appear in the rows JSON handed to the wording call: that is where",
+    "'expected answer substance' is checkable without a live model."
+  ],
+  "cases": [
+    {
+      "id": "cost-by-project",
+      "question": "which project cost the most in May?",
+      "query": {
+        "metrics": ["cost.estimated"],
+        "groupBy": "project",
+        "timeDimension": { "granularity": null, "start": "2026-05-01", "end": "2026-05-31" },
+        "filters": []
+      },
+      "expect": { "rows": 2, "answerEvidence": ["goldseam", "quiet"] }
+    },
+    {
+      "id": "sessions-per-day",
+      "question": "how many sessions did I run each day last week?",
+      "query": {
+        "metrics": ["sessions.count"],
+        "groupBy": null,
+        "timeDimension": { "granularity": "day", "start": "2026-05-04", "end": "2026-05-10" },
+        "filters": []
+      },
+      "expect": { "rows": 5, "answerEvidence": ["2026-05-04", "2026-05-08"] }
+    },
+    {
+      "id": "tokens-for-one-project",
+      "question": "how many tokens did goldseam use last week?",
+      "query": {
+        "metrics": ["tokens.total"],
+        "groupBy": null,
+        "timeDimension": { "granularity": null, "start": "2026-05-04", "end": "2026-05-10" },
+        "filters": [
+          { "field": "project.path", "op": "EQ", "value": "Users.demo.Projects.goldseam" }
+        ]
+      },
+      "expect": { "rows": 1, "answerEvidence": ["6400"] }
+    },
+    {
+      "id": "model-mix",
+      "question": "which model did I use most last week?",
+      "query": {
+        "metrics": ["sessions.count"],
+        "groupBy": "model",
+        "timeDimension": { "granularity": null, "start": "2026-05-04", "end": "2026-05-10" },
+        "filters": []
+      },
+      "expect": { "rows": 2, "answerEvidence": ["claude-opus-5", "claude-sonnet-5", "3"] }
+    },
+    {
+      "id": "tool-error-rate",
+      "question": "what fraction of my tool calls errored last week?",
+      "query": {
+        "metrics": ["tools.error_rate"],
+        "groupBy": null,
+        "timeDimension": { "granularity": null, "start": "2026-05-04", "end": "2026-05-10" },
+        "filters": []
+      },
+      "expect": { "rows": 1, "answerEvidence": ["0.25"] }
+    },
+    {
+      "id": "top-tools",
+      "question": "which tools do I call most, across everything under Users.demo.Projects?",
+      "query": {
+        "metrics": ["tools.calls"],
+        "groupBy": "tool",
+        "timeDimension": { "granularity": null, "start": "2026-05-04", "end": "2026-05-10" },
+        "filters": [
+          { "field": "project.path", "op": "DESCENDANT_OF", "value": "Users.demo.Projects" }
+        ]
+      },
+      "expect": { "rows": 4, "answerEvidence": ["Bash", "Read", "Grep", "Edit"] }
+    },
+    {
+      "id": "focus-per-day",
+      "question": "how much focus time did I get each day last week?",
+      "query": {
+        "metrics": ["focus.time"],
+        "groupBy": null,
+        "timeDimension": { "granularity": "day", "start": "2026-05-04", "end": "2026-05-10" },
+        "filters": []
+      },
+      "expect": { "rows": 5, "answerEvidence": ["120", "180"] }
+    },
+    {
+      "id": "shape-mix",
+      "question": "what shapes were my sessions last week?",
+      "query": {
+        "metrics": ["sessions.count"],
+        "groupBy": "shape",
+        "timeDimension": { "granularity": null, "start": "2026-05-04", "end": "2026-05-10" },
+        "filters": []
+      },
+      "expect": { "rows": 2, "answerEvidence": ["explore-heavy", "one-shot"] }
+    },
+    {
+      "id": "tokens-by-week",
+      "question": "how did my token use change week by week in May?",
+      "query": {
+        "metrics": ["tokens.total"],
+        "groupBy": null,
+        "timeDimension": { "granularity": "week", "start": "2026-05-01", "end": "2026-05-31" },
+        "filters": []
+      },
+      "expect": { "rows": 2, "answerEvidence": ["6550", "1000"] }
+    },
+    {
+      "id": "sessions-on-a-branch",
+      "question": "how many sessions did I run on the main branch last week?",
+      "query": {
+        "metrics": ["sessions.count"],
+        "groupBy": null,
+        "timeDimension": { "granularity": null, "start": "2026-05-04", "end": "2026-05-10" },
+        "filters": [{ "field": "session.git_branch", "op": "EQ", "value": "main" }]
+      },
+      "expect": { "rows": 1, "answerEvidence": ["4"] }
+    }
+  ]
+}
