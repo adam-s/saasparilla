@@ -38,24 +38,33 @@ works but can't be re-derived at a whiteboard has failed its purpose.
 
 ## Layout
 
+Every tracked top-level entry, so a reader never has to guess:
+
 - `packages/core` — pure TS domain + algorithms, zero runtime deps, Vitest.
-- `apps/api` — NestJS: transcript ingestion, `POST /events` (idempotent on
-  `insertId`), `POST /query`.
-- `apps/web` — React + Vite dashboard: TanStack Query/Table, shadcn/ui,
-  Tailwind.
-- `apps/obs-admin` — the hand-built PromQL dashboard + budgets board (:5174).
-- `services/scrubber` — Python 3.12 Kafka consumer (uv): the pipeline's
-  privacy enforcement. Its pytest + ruff run inside `pnpm check`.
-- `docs/DESIGN.md` — the system-design writeup (T6.1 — not written yet;
-  don't go looking for it).
+- `apps/` — `api` (NestJS: ingestion, `POST /events` idempotent on
+  `insertId`, `POST /query`) · `web` (React + Vite + TanStack + shadcn) ·
+  `obs-admin` (hand-built PromQL dashboard + budgets board, :5174).
+- `services/scrubber` — Python 3.12 Kafka consumer (uv), the privacy
+  enforcement. `pipeline/` — the Dagster ELT project, at ROOT because
+  IMPLEMENTATION §T8.2 and the runbook name that path; spec beats symmetry.
+  `connectors/source-<name>` — Airbyte's own connector layout.
+- `scripts/` = `.mjs` VERIFIERS (report or assert); `tools/` = TS GENERATORS
+  that write repo files. A new file goes by what it DOES, not its language.
+- `obs/` — Prometheus + Grafana compose (own lifecycle) · `fixtures/` —
+  cross-package test data · `perf/budgets.json` — the one budget file every
+  layer reads · `gates/` + `gates.json` — the done-ledger · `docs/` — study
+  tracks + `product/` (frozen). `docs/DESIGN.md` is T6.1, not written yet.
+- Each Python project owns a `pyproject.toml` + uv lock, and its pytest and
+  ruff run inside `pnpm check`.
 
 ## Commands
 
-- `pnpm check` — typecheck + lint + all tests (TS + the scrubber's pytest and
-  ruff) + web & obs-admin builds + metric-id grep + verifier-script syntax,
-  from the root. Run before ending any task.
-- `pnpm pipeline:drills` — the Kafka pipeline's asserting layer. Owns its own
-  database/topics/ports and stops the broker; needs Docker only.
+- `pnpm check` — typecheck, lint, all tests (TS, plus pytest/ruff for the
+  scrubber, pipeline and connector), web & obs-admin builds, metric-id grep,
+  verifier-script syntax. From the root; run before ending any task.
+- `pnpm pipeline:drills` — the Kafka pipeline's asserting layer (own
+  database/topics/ports; stops the broker). `pnpm elt:acceptance` — the ELT
+  one; needs the API on :3001 started with **TZ=UTC** (mart days are UTC).
 - `pnpm ui-spec` — the browser verifier, from the root only. Needs the API
   on :3001 built from HEAD with `RATE_LIMIT_PER_MIN=10000000` (a smaller
   raise let a stress run measure the limiter), and
