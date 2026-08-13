@@ -1,0 +1,324 @@
+#!/usr/bin/env node
+// stress — the ASSERTING backend layer (observability.md §4). Exits 1 on a
+// breached budget. This is the gate; api-bench is the report.
+//
+// What it asserts, all from /metrics DELTAS across the run rather than from
+// the load generator's own view (the client cannot see event-loop lag or pool
+// saturation, and those are the numbers that explain a bad p99):
+//   api.query.warm.p95_ms · api.events.p99_ms · api.error_rate_5xx
+//   node.eventloop_lag.p99_ms · pg.pool.waiting.max
+// plus dedup correctness under concurrency, which no budget covers: the same
+// insertId fired from 10 workers at once must be accepted exactly once.
+//
+// The API must run with RATE_LIMIT_PER_MIN raised (the run would otherwise
+// measure the limiter). The rate-limit storm scenario uses POST /ask, which
+// carries its own fixed 10/min window, so it still exercises the limiter.
+//
+// Usage: node scripts/stress.mjs [--scenario all] [--duration 8] [--label run]
+//                                [--api http://localhost:3001]
+import autocannon from "autocannon";
+import {
+  delta,
+  gauge,
+  loadBudgets,
+  parseArgs,
+  scrape,
+  sum,
+  windowQuantile,
+  writeArtifact,
+} from "./lib/obs.mjs";
+
+const args = parseArgs();
+const API = args.get("api") ?? "http://localhost:3001";
+const LABEL = args.get("label") ?? "stress";
+const DURATION = Number(args.get("duration") ?? 8);
+const ONLY = args.get("scenario") ?? "all";
+
+const JSON_HEADERS = { "content-type": "application/json" };
+const RUN_AT = new Date().toISOString();
+const PREFIX = `stress-${Date.now().toString(36)}`;
+
+const QUERY_BODY = {
+  metrics: ["tokens.total", "sessions.count"],
+  groupBy: "project",
+  timeDimension: { granularity: "week", start: "2026-01-01", end: "2026-12-31" },
+};
+
+const results = [];
+const record = (name, ok, detail = "") => {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail === "" ? "" : ` — ${detail}`}`);
+};
+
+const ms = (seconds) => (seconds === null ? null : Number((seconds * 1000).toFixed(2)));
+const show = (value) => (value === null ? "no data" : String(value));
+
+let eventCounter = 0;
+const eventBody = (n) =>
+  JSON.stringify({
+    insertId: `${PREFIX}-${String(n).padStart(12, "0")}`,
+    type: "toolUsed",
+    occurredAt: RUN_AT,
+    payload: { toolId: "stress" },
+  });
+
+/**
+ * Poll /metrics during the run so pool saturation is caught WHILE it happens:
+ * pg_pool_waiting is a gauge, and reading it after the load has drained shows
+ * a calm zero no matter how bad the middle was.
+ */
+function samplePoolWaiting(intervalMs = 250) {
+  let max = 0;
+  let stopped = false;
+  const loop = (async () => {
+    while (!stopped) {
+      try {
+        const waiting = gauge(await scrape(API), "pg_pool_waiting");
+        if (waiting !== null && waiting > max) max = waiting;
+      } catch {
+        /* a missed sample is not a failure */
+      }
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    }
+  })();
+  return {
+    async stop() {
+      stopped = true;
+      await loop;
+      return max;
+    },
+  };
+}
+
+async function load(request, { connections = 10, duration = DURATION } = {}) {
+  return autocannon({ url: API, connections, duration, requests: [request] });
+}
+
+const SCENARIOS = {
+  "read-heavy": async () => {
+    const request = {
+      method: "POST",
+      path: "/query",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(QUERY_BODY),
+    };
+    const result = await load(request);
+    return { result, budgets: ["api.query.warm.p95_ms"], route: "/query" };
+  },
+
+  "ingest-heavy": async () => {
+    const request = {
+      method: "POST",
+      path: "/events",
+      headers: JSON_HEADERS,
+      body: eventBody(0),
+      // fixed-width ids: autocannon keeps the content-length from the initial
+      // body, so a generated body of a different length hangs the connection
+      setupRequest: (request) => {
+        request.body = eventBody(++eventCounter);
+        return request;
+      },
+    };
+    const result = await load(request);
+    return { result, budgets: ["api.events.p99_ms"], route: "/events" };
+  },
+
+  mixed: async () => {
+    const result = await load(
+      {
+        method: "POST",
+        path: "/query",
+        headers: JSON_HEADERS,
+        body: JSON.stringify(QUERY_BODY),
+      },
+      { connections: 6 }
+    );
+    // the second half of "mixed" is the sweep the API runs on its own schedule
+    // plus the events stream below; both land in the same window
+    const events = await load(
+      {
+        method: "POST",
+        path: "/events",
+        headers: JSON_HEADERS,
+        body: eventBody(0),
+        setupRequest: (request) => {
+          request.body = eventBody(++eventCounter);
+          return request;
+        },
+      },
+      { connections: 4, duration: Math.max(2, Math.floor(DURATION / 2)) }
+    );
+    return {
+      result,
+      extra: events,
+      budgets: ["api.query.warm.p95_ms", "api.events.p99_ms"],
+      route: "/query",
+    };
+  },
+
+  "rate-limit-storm": async () => {
+    // /ask keeps its own 10/min window whatever RATE_LIMIT_PER_MIN says, so
+    // the limiter is still testable during a run tuned for load.
+    const result = await load(
+      {
+        method: "POST",
+        path: "/ask",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ question: "how many sessions this week?" }),
+      },
+      { connections: 4, duration: Math.max(2, Math.floor(DURATION / 2)) }
+    );
+    return { result, budgets: [], route: "/ask", storm: true };
+  },
+};
+
+/** The same insertId from N workers at once: exactly one may be accepted. */
+async function assertDedupUnderConcurrency(workers = 10) {
+  const body = JSON.stringify({
+    insertId: `${PREFIX}-dedup`,
+    type: "toolUsed",
+    occurredAt: RUN_AT,
+    payload: { toolId: "stress" },
+  });
+  const responses = await Promise.all(
+    Array.from({ length: workers }, () =>
+      fetch(`${API}/events`, { method: "POST", headers: JSON_HEADERS, body })
+        .then(async (res) => ({ status: res.status, body: await res.json() }))
+        .catch((error) => ({ status: 0, body: { error: String(error) } }))
+    )
+  );
+  const accepted = responses.filter((r) => r.status === 202 && r.body.deduped === false).length;
+  const deduped = responses.filter((r) => r.status === 202 && r.body.deduped === true).length;
+  record(
+    `the same insertId from ${workers} workers is accepted exactly once`,
+    accepted === 1 && deduped === workers - 1,
+    `${accepted} accepted, ${deduped} deduped, ${workers - accepted - deduped} other`
+  );
+  return { accepted, deduped };
+}
+
+const budgets = await loadBudgets();
+
+const probe = await fetch(`${API}/metrics`).catch(() => null);
+if (probe === null || !probe.ok) {
+  console.error(
+    `stress: ${API}/metrics is not answering 200 — start an API built from HEAD with RATE_LIMIT_PER_MIN raised.`
+  );
+  process.exit(1);
+}
+
+const names = ONLY === "all" ? Object.keys(SCENARIOS) : [ONLY];
+for (const name of names)
+  if (SCENARIOS[name] === undefined) {
+    console.error(`stress: unknown scenario '${name}' — one of ${Object.keys(SCENARIOS).join(", ")}`);
+    process.exit(2);
+  }
+
+const report = { label: LABEL, api: API, startedAt: RUN_AT, durationSeconds: DURATION, scenarios: [] };
+
+for (const name of names) {
+  console.log(`\n▸ ${name}`);
+  const before = await scrape(API);
+  const poolSampler = samplePoolWaiting();
+  const { result, extra, budgets: budgetIds, route, storm } = await SCENARIOS[name]();
+  const poolWaitingMax = await poolSampler.stop();
+  const after = await scrape(API);
+
+  const routeMatch = { route: route.replace(/\//g, "\\/") };
+  const requests = result.requests.total + (extra?.requests.total ?? 0);
+  const observed = {
+    requests,
+    throughputPerSec: Number(result.requests.average.toFixed(1)),
+    p95Ms: ms(windowQuantile(before, after, "http_request_duration_seconds", 0.95, routeMatch)),
+    p99Ms: ms(windowQuantile(before, after, "http_request_duration_seconds", 0.99, routeMatch)),
+    eventsP99Ms: ms(
+      windowQuantile(before, after, "http_request_duration_seconds", 0.99, {
+        route: "\\/events",
+      })
+    ),
+    serverErrors: delta(before, after, "http_requests_total", { status: "5.." }),
+    // 503 LLM_UNAVAILABLE from /ask is a documented answer, not a fault: no
+    // provider is configured until M8. Counted separately and named in the
+    // output rather than quietly folded into the error rate — when M8 lands
+    // this number goes to zero on its own.
+    askUnavailable: delta(before, after, "http_requests_total", {
+      route: "\\/ask",
+      status: "503",
+    }),
+    totalRequests: delta(before, after, "http_requests_total", { status: ".*" }),
+    rateLimited: delta(before, after, "rate_limited_total"),
+    eventLoopLagP99Ms: ms(gauge(after, "nodejs_eventloop_lag_p99_seconds")),
+    poolWaitingMax,
+    cacheHits: delta(before, after, "query_cache_hits_total"),
+    cacheMisses: delta(before, after, "query_cache_misses_total"),
+  };
+
+  record(`${name}: the load actually ran`, requests > 0, `${requests} requests`);
+
+  // Budgets that apply to every scenario.
+  const faults = observed.serverErrors - observed.askUnavailable;
+  const errorRate = observed.totalRequests > 0 ? faults / observed.totalRequests : 0;
+  record(
+    `${name}: api.error_rate_5xx ≤ ${budgets["api.error_rate_5xx"]}`,
+    errorRate <= budgets["api.error_rate_5xx"],
+    `${faults} of ${observed.totalRequests} responses were faults` +
+      (observed.askUnavailable > 0
+        ? ` (excluding ${observed.askUnavailable} × 503 LLM_UNAVAILABLE from /ask — no provider until M8)`
+        : "")
+  );
+  record(
+    `${name}: node.eventloop_lag.p99_ms ≤ ${budgets["node.eventloop_lag.p99_ms"]}`,
+    observed.eventLoopLagP99Ms !== null &&
+      observed.eventLoopLagP99Ms <= budgets["node.eventloop_lag.p99_ms"],
+    `${show(observed.eventLoopLagP99Ms)} ms`
+  );
+  record(
+    `${name}: pg.pool.waiting.max ≤ ${budgets["pg.pool.waiting.max"]}`,
+    poolWaitingMax <= budgets["pg.pool.waiting.max"],
+    `peak ${poolWaitingMax} waiting (sampled during the run)`
+  );
+
+  for (const id of budgetIds) {
+    const value = id === "api.events.p99_ms" ? observed.eventsP99Ms : observed.p95Ms;
+    record(
+      `${name}: ${id} ≤ ${budgets[id]}`,
+      value !== null && value <= budgets[id],
+      `${show(value)} ms`
+    );
+  }
+
+  if (storm === true) {
+    record(
+      `${name}: the limiter answered 429 rather than failing`,
+      observed.rateLimited > 0 && faults === 0,
+      `${observed.rateLimited} × 429, ${faults} × fault, ${observed.askUnavailable} × 503 (expected)`
+    );
+    // Not an equality: requests counted server-side whose response the client
+    // never tallied (the run ends with connections in flight) make an exact
+    // match flaky. One per connection is the honest tolerance.
+    const client429 = result["4xx"] ?? 0;
+    const drift = Math.abs(observed.rateLimited - client429);
+    record(
+      `${name}: rate_limited_total matches the 429s the client saw`,
+      drift <= 10,
+      `metric ${observed.rateLimited} vs client ${client429} (drift ${drift}, in-flight tolerance 10)`
+    );
+  }
+
+  report.scenarios.push({ name, ...observed });
+}
+
+report.dedup = await assertDedupUnderConcurrency();
+report.finishedAt = new Date().toISOString();
+report.budgets = budgets;
+
+const failed = results.filter((r) => !r.ok);
+report.passed = results.length - failed.length;
+report.failed = failed.length;
+const path = await writeArtifact(".perf", LABEL, "stress.json", report);
+
+console.log(`\n${results.length - failed.length}/${results.length} checks passed · wrote ${path}`);
+console.log(
+  `clean up with: psql "$DATABASE_URL" -c "delete from events where insert_id like '${PREFIX}-%'"`
+);
+process.exit(failed.length === 0 ? 0 : 1);
