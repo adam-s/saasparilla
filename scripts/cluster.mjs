@@ -20,88 +20,22 @@
 //
 // `localhost:5000` working from your shell proves nothing about any of the
 // three. That is why this file exists instead of a README section.
-import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const CLUSTER = "saasparilla";
-const NODE_NET = "kind"; // the network kind creates and owns
-const REGISTRY = "saasparilla-registry";
-const REGISTRY_PORT = 5000;
-const TOOLBOX = "saasparilla-toolbox:latest";
-
-const run = (cmd, args, { quiet = false, input } = {}) => {
-  const result = spawnSync(cmd, args, {
-    cwd: ROOT,
-    encoding: "utf8",
-    input,
-    stdio: input !== undefined ? ["pipe", "pipe", "pipe"] : quiet ? "pipe" : "inherit",
-  });
-  return { code: result.status ?? 1, out: `${result.stdout ?? ""}${result.stderr ?? ""}` };
-};
-const docker = (args, opts) => run("docker", args, opts);
-const exists = (name) =>
-  docker(["inspect", "--type=container", name], { quiet: true }).code === 0;
-const running = (name) =>
-  docker(["inspect", "-f", "{{.State.Running}}", name], { quiet: true }).out.trim() === "true";
-
-/** Run a command inside the toolbox: repo mounted, Docker socket passed
- *  through, joined to the kind network so `--internal` addresses resolve. */
-function toolbox(script, { network = true, quiet = false } = {}) {
-  const args = [
-    "run",
-    "--rm",
-    "-v",
-    "/var/run/docker.sock:/var/run/docker.sock",
-    "-v",
-    `${ROOT}:/repo`,
-    // kind writes kubeconfig to $HOME; give it a writable one that does not
-    // leak into the repo.
-    "-e",
-    "HOME=/tmp",
-  ];
-  if (network && docker(["network", "inspect", NODE_NET], { quiet: true }).code === 0)
-    args.push("--network", NODE_NET);
-  args.push(TOOLBOX, script);
-  return docker(args, { quiet });
-}
-
-/** kubectl inside the toolbox, against the cluster, via the INTERNAL address.
- *  Every cluster command goes through here — there is no host kubectl path to
- *  drift from. */
-const kubectl = (argline, opts) =>
-  toolbox(
-    `kind get kubeconfig --name ${CLUSTER} --internal > /tmp/kubeconfig 2>/dev/null && ` +
-      `KUBECONFIG=/tmp/kubeconfig kubectl ${argline}`,
-    opts,
-  );
-
-function preflight() {
-  if (docker(["info"], { quiet: true }).code !== 0) {
-    console.error("cluster: Docker is not running.");
-    process.exit(1);
-  }
-  if (docker(["image", "inspect", TOOLBOX], { quiet: true }).code !== 0) {
-    console.log("building the toolbox image (first run)…");
-    if (docker(["build", "-t", TOOLBOX, join("deploy", "toolbox")]).code !== 0) {
-      console.error("cluster: toolbox build failed.");
-      process.exit(1);
-    }
-  }
-  // The Docker VM here is ~7.75 GiB. The compose stack plus a cluster plus
-  // image builds does not fit comfortably, and the in-cluster-broker decision
-  // (DECISIONS M9 broker-1) means the lab does not NEED compose: the cluster
-  // runs its own Postgres, Redis and Redpanda. Warned rather than enforced —
-  // stopping the maintainer's stack without asking is not this script's call.
-  const appStack = docker(["compose", "ps", "-q"], { quiet: true }).out.trim();
-  if (appStack !== "")
-    console.log(
-      "note: the compose stack is up. The cluster runs its OWN postgres/redis/\n" +
-        "      redpanda, so `docker compose down` frees ~2 GB you will want.\n",
-    );
-}
+import { join } from "node:path";
+import {
+  CLUSTER,
+  KUBECONFIG_FETCH,
+  NODE_NET,
+  REGISTRY,
+  REGISTRY_PORT,
+  ROOT,
+  docker,
+  exists,
+  kubectl,
+  preflight,
+  running,
+  toolbox,
+} from "./lib/toolbox.mjs";
 
 /** The registry, and the wiring that makes the NODES able to pull from it.
  *  A published port is not enough: containerd runs on the node. */
@@ -309,7 +243,12 @@ switch (command) {
       console.error('usage: pnpm cluster exec -- "kubectl get pods -A"');
       process.exit(2);
     }
-    process.exit(kubectl(script.replace(/^kubectl\s+/, "")).code);
+    // The command line runs AS GIVEN, with KUBECONFIG exported — kubectl,
+    // flux, kind, a pipeline of them. An earlier version stripped a leading
+    // `kubectl ` and re-added it, which turned every `flux …` into
+    // `kubectl flux …`: "unknown command", exit 1, and a drill whose restore
+    // step had silently never run.
+    process.exit(toolbox(`${KUBECONFIG_FETCH}${script}`).code);
   }
   default:
     console.log("usage: pnpm cluster up | down | status | verify | versions | exec -- <cmd>");

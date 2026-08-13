@@ -1,0 +1,11 @@
+# Where the apps run. It lives in the INFRASTRUCTURE layer, not in
+# deploy/base, for two reasons: the base must stay env-agnostic (the Flux
+# Kustomization supplies `targetNamespace`, so the same base can land in
+# `saasparilla-staging` unchanged), and the Gateway and its routes need the
+# namespace to exist before the apps Kustomization runs at all.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: saasparilla
+  labels:
+    app.kubernetes.io/part-of: saasparilla

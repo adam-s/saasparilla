@@ -1,10 +1,20 @@
-# deploy/ — the Kustomize base (T10.1)
+# deploy/ — what runs in a cluster (T10.1, T10.2)
 
-What runs in a cluster, described once and env-agnostic. Nothing here names an
-environment, a hostname or a tuned replica count; overlays under
-`clusters/<env>/` do that (T10.2), following the layout in
-[docs/kubernetes-flux.md](../docs/kubernetes-flux.md) §layout — *"`clusters/<env>/`
-contains no workloads"*.
+Two layers, split the way [docs/kubernetes-flux.md](../docs/kubernetes-flux.md)
+§layout splits them:
+
+| Directory | Holds | Applied by |
+| --- | --- | --- |
+| `base/` | the four apps + their stateful dependencies | `apps` (T10.3) |
+| `infrastructure/controllers/` | operators and their CRDs (Envoy Gateway) | `infra-controllers` |
+| `infrastructure/configs/` | the CRs those operators consume, and the namespace | `infra-configs` |
+| `toolbox/` | kubectl + kind + flux in an image, so none are on the host | — |
+
+The Flux `Kustomization` CRs that apply them live in
+[clusters/local/](../clusters/local), which holds **no workloads** — it is the
+per-cluster entrypoint `flux bootstrap` targets, and `dependsOn` there is what
+orders the layers. `pnpm gitops up` stands the whole loop up; `pnpm gitops
+verify` asserts it.
 
 Validate it without a cluster:
 
@@ -63,19 +73,26 @@ database is gone puts the pod into the Service to serve 503s.
 
 Kubeconform and friends check *shape*. These check *agreement*:
 
-- the kustomization and the directory match **both ways** — a file on disk that
-  nobody lists looks deployed, reviews clean, and never reaches the cluster
+- the kustomization and the directory match **both ways**, in every kustomize
+  directory it *discovers* — a file on disk that nobody lists looks deployed,
+  reviews clean, and never reaches the cluster; a hand-written list of
+  directories to check has that same bug one level up
 - every Service selector matches a real pod template (else: DNS resolves,
   connections hang, no endpoints)
 - every hostname in the ConfigMap names a Service this base defines — the
   cluster form of config that points at something nothing serves
 - images are pinned, because `:latest` makes the running version unknowable and
   gives image automation no tag to compare
+- and for `clusters/<env>/`: each Kustomization's `path` is a real kustomize
+  directory, `dependsOn` names something that exists, the ordering graph is a
+  DAG, `prune`/`wait` are on, and no workload is parked there. Without `wait`,
+  Ready means *applied* — and configs would race the CRDs they need
 
 ## Not here yet
 
 Images are named `localhost:5000/saasparilla-*` but **nothing builds them yet**
-— api, web and obs-admin have no Dockerfile. That, the registry, and the
-`$imagepolicy` markers Flux needs arrive with T10.3, where they are exercised
-rather than asserted. Envoy Gateway and the `dependsOn` ordering are the
-infrastructure layer, T10.2.
+— api, web and obs-admin have no Dockerfile. That, the `apps` Kustomization
+that applies this base, and the `$imagepolicy` markers Flux needs are T10.3,
+where they are exercised rather than asserted. Until then the HTTPRoutes are
+correctly `Accepted` and correctly `ResolvedRefs=False`: the edge exists, the
+backends do not.

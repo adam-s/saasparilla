@@ -1,0 +1,70 @@
+# Envoy Gateway — the ingress implementation, installed the way Flux installs
+# charts NOW: an OCIRepository holding the chart, referenced by `chartRef`.
+# The 2023-era form (HelmRepository of type `oci` + `chart.spec`) still works
+# and is what most blog posts show; this is the shape fluxcd's own example repo
+# moved to, and it makes the chart a first-class source object that
+# image automation could scan.
+#
+# Gateway API, not Ingress: Ingress has no vendor-neutral way to express a
+# retry, a timeout or a header match, so every controller grew annotations and
+# nothing was portable. Gateway API puts those in typed CRDs, and splits the
+# cluster-operator's object (Gateway) from the app team's (HTTPRoute) — which
+# is exactly the controllers/configs split this directory pair is about.
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: envoy-gateway
+  namespace: flux-system
+spec:
+  interval: 30m
+  url: oci://docker.io/envoyproxy/gateway-helm
+  ref:
+    # Looked up 2026-08-13 from Docker Hub's tag API (AGENTS.md: never pin
+    # from memory). A tag, not a range: the cluster's version is a reviewed
+    # fact, and image automation is what bumps versions here.
+    tag: v1.8.3
+  layerSelector:
+    # A Helm chart in OCI is a single layer of this media type. Without the
+    # selector, source-controller takes the last layer, which for a
+    # multi-layer artifact is not the chart.
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: envoy-gateway
+  namespace: flux-system
+spec:
+  interval: 30m
+  releaseName: envoy-gateway
+  targetNamespace: envoy-gateway-system
+  chartRef:
+    kind: OCIRepository
+    name: envoy-gateway
+  install:
+    createNamespace: true
+    # The Gateway API and Envoy Gateway CRDs arrive with the chart's
+    # `gateway-crds-helm` dependency (values `crds.enabled`, default true) —
+    # rendered as templates, not Helm's crds/ directory, so these two fields
+    # are the belt to that chart's braces. Either way the CRDs must exist
+    # before anything in ../configs applies, which is what this
+    # Kustomization's `dependsOn` + `wait` pair guarantees.
+    crds: Create
+    remediation:
+      retries: 2
+  upgrade:
+    crds: CreateReplace
+    remediation:
+      retries: 2
+  values:
+    deployment:
+      envoyGateway:
+        # Chart defaults are 100m/256Mi requested, 1Gi limit. Lowered because
+        # this cluster shares a ~7.75 GiB Docker VM with the app's own
+        # Postgres, Redis and Redpanda; a lab, and the numbers say so.
+        resources:
+          requests:
+            cpu: 25m
+            memory: 128Mi

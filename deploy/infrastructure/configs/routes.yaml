@@ -1,0 +1,62 @@
+# One route per front door, by hostname rather than by path prefix.
+#
+# Path prefixes would need a URL rewrite for the two SPAs (a bundle served
+# under /obs/ asks for /assets/... at the root and 404s), and a rewrite that
+# exists only to make routing tidy is a moving part that breaks a working app.
+# Hostnames cost nothing: `curl -H 'Host: api.saasparilla.local'` through a
+# port-forward reaches the same listener a real DNS record would.
+#
+# The backends are Services the APPS Kustomization creates. A route whose
+# backend does not exist yet is Accepted but not ResolvedRefs — Envoy answers
+# 500 for it and serves every other route normally. That is the correct
+# behaviour to rely on here, and the reason routes can be infrastructure.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web
+  namespace: saasparilla
+spec:
+  parentRefs:
+    - name: edge
+  hostnames:
+    - saasparilla.local
+  rules:
+    - backendRefs:
+        - name: web
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: api
+  namespace: saasparilla
+spec:
+  parentRefs:
+    - name: edge
+  hostnames:
+    - api.saasparilla.local
+  rules:
+    - backendRefs:
+        - name: api
+          port: 3001
+      timeouts:
+        # The typed field Ingress never had: an ingestion POST that outlives
+        # this is the client's problem, not a pod's. Expressing it here rather
+        # than in a controller-specific annotation is the portability
+        # argument for Gateway API in one line.
+        request: 30s
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: obs-admin
+  namespace: saasparilla
+spec:
+  parentRefs:
+    - name: edge
+  hostnames:
+    - obs.saasparilla.local
+  rules:
+    - backendRefs:
+        - name: obs-admin
+          port: 80

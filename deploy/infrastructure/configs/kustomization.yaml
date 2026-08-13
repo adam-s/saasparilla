@@ -1,0 +1,12 @@
+# The custom resources ../controllers made possible, plus the namespace the
+# apps land in. Every object here would be rejected as an unknown kind if this
+# directory reconciled first — which is what `dependsOn` in
+# clusters/local/infrastructure.yaml exists to prevent.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - envoy-proxy.yaml
+  - gateway.yaml
+  - routes.yaml

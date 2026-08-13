@@ -1,0 +1,7 @@
+# Operators and the CRDs they own. Nothing here is an app, and nothing here
+# is a custom resource — those live in ../configs, one Kustomization later.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - envoy-gateway.yaml

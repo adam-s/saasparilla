@@ -1,0 +1,44 @@
+# The two halves of Gateway API's deliberate split of responsibility:
+#
+#   GatewayClass  the cluster operator's object — which implementation runs.
+#                 Cluster-scoped, one per controller.
+#   Gateway       the listener: ports, protocols, and WHICH routes may attach.
+#
+# The app team then writes HTTPRoutes (routes.yaml) without touching either.
+# That separation is the reason Gateway API exists and the reason this
+# directory is `configs` rather than part of the app base.
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy
+spec:
+  # The name Envoy Gateway's controller watches for. A GatewayClass naming a
+  # controller nobody runs stays Accepted=False forever, silently.
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  # Gateway API's extension point: implementation-specific settings live in a
+  # CR the class points at, so the portable objects stay portable. Ours says
+  # "expose the data plane as a NodePort" — see envoy-proxy.yaml.
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: edge-proxy
+    namespace: saasparilla
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge
+  namespace: saasparilla
+spec:
+  gatewayClassName: envoy
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          # `Same` keeps route attachment inside this namespace: a route in
+          # another namespace cannot claim a hostname on this listener without
+          # the operator widening this field. The permissive alternative (All)
+          # is how a tenant takes over a hostname it does not own.
+          from: Same

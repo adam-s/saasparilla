@@ -2,11 +2,11 @@
 
 ## Current milestone
 
-**M8 PASSED** (2026-08-13, three rounds). **M9 NEXT**: T10.1-T10.3, tag push
-rolls the cluster, no kubectl — T10.1 merged (PR #3); the cluster itself is an
-ASK-FIRST. Carried: LLM opt-in env var; /otel/v1/* promised but unserved
-(DECISIONS review-2a/3b). Update this pointer at every transition — it is the
-resume anchor after compaction.
+**M8 PASSED** (2026-08-13). **M9 IN PROGRESS**: T10.1 + toolbox merged (PRs #3,
+#6); T10.2 on `m9-t10.2-gitops-loop` (Gitea + bootstrap + Envoy Gateway, Ready).
+**T10.3 NEXT**: app Dockerfiles, the `apps` Kustomization, image automation —
+tag push rolls the cluster, no kubectl. Carried: LLM opt-in env var; /otel/v1/*
+promised but unserved (review-2a/3b). Update at every transition — the anchor.
 
 ## Session ritual (after every resume/compaction, before new work)
 

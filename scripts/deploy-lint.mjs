@@ -29,13 +29,14 @@
 // It reads the SOURCE files rather than shelling out to kustomize, so it runs
 // anywhere; if `kubectl` happens to be present it additionally proves the base
 // renders. A skipped render is reported, never silently passed.
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { parseAllDocuments } from "yaml";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const BASE = join(ROOT, "deploy", "base");
+const CLUSTERS = join(ROOT, "clusters");
 
 const failures = [];
 const fail = (check, detail) => failures.push({ check, detail });
@@ -44,24 +45,46 @@ const ok = (check, detail) => console.log(`  ok    ${check.padEnd(26)} ${detail}
 console.log("deploy-lint — the manifests, before a cluster exists\n");
 
 // ---------------------------------------------------------------- 1. enumeration
-const kustomization = parseAllDocuments(
-  readFileSync(join(BASE, "kustomization.yaml"), "utf8"),
-)[0].toJS();
-const listed = kustomization.resources ?? [];
-const onDisk = readdirSync(BASE).filter(
-  (file) => /\.ya?ml$/.test(file) && file !== "kustomization.yaml",
-);
+// Every kustomize directory in the repo, DISCOVERED rather than listed: a
+// hand-written list of directories to check is the same bug one level up —
+// a new directory nobody added to the list is exactly the one that drifts.
+// `clusters/*/flux-system` is excluded: bootstrap owns it and rewrites it.
+const kustomizeDirs = (function walk(dir, found = []) {
+  if (!existsSync(dir)) return found;
+  for (const entry of readdirSync(dir)) {
+    const path = join(dir, entry);
+    if (!statSync(path).isDirectory()) continue;
+    if (entry === "flux-system") continue;
+    if (existsSync(join(path, "kustomization.yaml"))) found.push(path);
+    walk(path, found);
+  }
+  return found;
+})(join(ROOT, "deploy"));
 
-const missing = listed.filter((file) => !onDisk.includes(file));
-const unlisted = onDisk.filter((file) => !listed.includes(file));
-if (missing.length > 0) fail("kustomization ↔ disk", `listed but absent: ${missing.join(", ")}`);
-if (unlisted.length > 0)
-  fail(
-    "kustomization ↔ disk",
-    `on disk but NOT listed — these would never be applied: ${unlisted.join(", ")}`,
+const listedIn = new Map();
+const enumerationProblems = failures.length;
+for (const dir of kustomizeDirs) {
+  const where = relative(ROOT, dir);
+  const listed = (
+    parseAllDocuments(readFileSync(join(dir, "kustomization.yaml"), "utf8"))[0].toJS().resources ??
+    []
   );
-if (missing.length === 0 && unlisted.length === 0)
-  ok("kustomization ↔ disk", `${listed.length} file(s), agreeing both ways`);
+  listedIn.set(where, listed);
+  const onDisk = readdirSync(dir).filter(
+    (file) => /\.ya?ml$/.test(file) && file !== "kustomization.yaml",
+  );
+  const missing = listed.filter((file) => !onDisk.includes(file));
+  const unlisted = onDisk.filter((file) => !listed.includes(file));
+  if (missing.length > 0) fail("kustomization ↔ disk", `${where}: listed but absent: ${missing.join(", ")}`);
+  if (unlisted.length > 0)
+    fail(
+      "kustomization ↔ disk",
+      `${where}: on disk but NOT listed — these would never be applied: ${unlisted.join(", ")}`,
+    );
+}
+if (failures.length === enumerationProblems)
+  ok("kustomization ↔ disk", `${kustomizeDirs.length} kustomize dir(s), agreeing both ways`);
+const listed = listedIn.get(relative(ROOT, BASE)) ?? [];
 
 // ---------------------------------------------------------------- load objects
 const objects = [];
@@ -161,6 +184,103 @@ else {
     fail("topics job", "does not address the broker Service on :9092");
   else ok("topics job", `creates topics against '${broker}:9092'`);
 }
+
+// ------------------------------------------------- 7. the cluster layer (T10.2)
+// `clusters/<env>/` is the per-cluster entrypoint bootstrap targets. Its
+// invariants are not about YAML shape — kubeconform would pass every mistake
+// below — they are about whether the LOOP can work:
+//
+//   · a Kustomization whose `path` is not a kustomize directory syncs nothing
+//     and says so only in a controller log
+//   · `dependsOn` naming a Kustomization that does not exist blocks forever
+//     with `dependency not found`, which reads like a network problem
+//   · `wait: false` makes Ready mean "applied", so the next layer starts
+//     against controllers that are still pulling their image
+//   · a workload in clusters/<env>/ is applied by the bootstrap Kustomization
+//     itself, outside the ordering every other object obeys
+const clusterEnvs = existsSync(CLUSTERS)
+  ? readdirSync(CLUSTERS).filter((entry) => statSync(join(CLUSTERS, entry)).isDirectory())
+  : [];
+const FLUX_KINDS = new Set([
+  "Kustomization",
+  "GitRepository",
+  "OCIRepository",
+  "HelmRelease",
+  "HelmRepository",
+  "ImageRepository",
+  "ImagePolicy",
+  "ImageUpdateAutomation",
+  "Provider",
+  "Alert",
+  "Receiver",
+]);
+
+for (const env of clusterEnvs) {
+  const dir = join(CLUSTERS, env);
+  // Bootstrap owns flux-system/ and writes Flux's own Deployments there; the
+  // rule below is about what WE put in this directory.
+  const files = readdirSync(dir).filter((file) => /\.ya?ml$/.test(file));
+  const objects = [];
+  for (const file of files)
+    for (const doc of parseAllDocuments(readFileSync(join(dir, file), "utf8"))) {
+      const value = doc.toJS();
+      if (value !== null && value.kind !== undefined) objects.push({ file, ...value });
+    }
+
+  const workloadsHere = objects.filter((o) => !FLUX_KINDS.has(o.kind));
+  if (workloadsHere.length > 0)
+    fail(
+      "clusters/ holds no workloads",
+      `clusters/${env}: ${workloadsHere.map((o) => `${o.kind}/${o.metadata?.name}`).join(", ")}` +
+        " — only Flux CRs belong here (kubernetes-flux.md §layout)",
+    );
+
+  const fluxKustomizations = objects.filter((o) => o.kind === "Kustomization");
+  if (fluxKustomizations.length === 0) {
+    fail("cluster entrypoint", `clusters/${env} defines no Flux Kustomization`);
+    continue;
+  }
+  const names = new Set(fluxKustomizations.map((k) => k.metadata.name));
+  const problems = [];
+  for (const item of fluxKustomizations) {
+    const where = `clusters/${env}/${item.file}:${item.metadata.name}`;
+    const path = (item.spec?.path ?? "").replace(/^\.\//, "");
+    if (path === "" || !existsSync(join(ROOT, path, "kustomization.yaml")))
+      problems.push(`${where}: path '${item.spec?.path}' is not a kustomize directory`);
+    if (item.spec?.wait !== true) problems.push(`${where}: wait is not true`);
+    if (item.spec?.prune !== true) problems.push(`${where}: prune is not true`);
+    if (item.spec?.sourceRef?.kind !== "GitRepository")
+      problems.push(`${where}: sourceRef is not a GitRepository`);
+    for (const dependency of item.spec?.dependsOn ?? [])
+      if (!names.has(dependency.name))
+        problems.push(`${where}: dependsOn '${dependency.name}', which nothing defines`);
+  }
+
+  // A cycle deadlocks every Kustomization in it, each waiting on the other.
+  const edges = new Map(
+    fluxKustomizations.map((k) => [k.metadata.name, (k.spec?.dependsOn ?? []).map((d) => d.name)]),
+  );
+  const state = new Map();
+  const visit = (name, trail) => {
+    if (state.get(name) === "done") return;
+    if (state.get(name) === "open") {
+      problems.push(`dependsOn cycle: ${[...trail, name].join(" → ")}`);
+      return;
+    }
+    state.set(name, "open");
+    for (const next of edges.get(name) ?? []) if (names.has(next)) visit(next, [...trail, name]);
+    state.set(name, "done");
+  };
+  for (const name of names) visit(name, []);
+
+  if (problems.length > 0) fail("cluster kustomizations", problems.join("; "));
+  else
+    ok(
+      "cluster kustomizations",
+      `clusters/${env}: ${fluxKustomizations.length}, paths exist, ordering is a DAG`,
+    );
+}
+if (clusterEnvs.length === 0) fail("cluster layer", "no clusters/<env> directory exists");
 
 // ---------------------------------------------------------------- render
 let rendered = null;

@@ -1,0 +1,48 @@
+# The infrastructure layer, in the two halves the canonical layout separates
+# (kubernetes-flux.md §layout): controllers install operators and their CRDs;
+# configs are the custom resources those operators consume. The split is not
+# tidiness — a CR applied before its CRD exists is rejected, and Flux would
+# retry it forever with a message about an unknown kind.
+#
+# `dependsOn` is what makes that ordering real. Kustomizations reconcile
+# concurrently by default: without it, `infra-configs` races the CRD install
+# and fails on most cold starts, which reads as flakiness rather than as the
+# ordering bug it is.
+#
+# `wait: true` matters just as much. Without it a Kustomization reports Ready
+# as soon as its objects are APPLIED — so `infra-configs` would start while
+# the Envoy Gateway controller was still pulling its image, and "Ready" would
+# mean "the YAML was accepted", not "the thing works".
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-controllers
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  timeout: 8m
+  path: ./deploy/infrastructure/controllers
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-configs
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  dependsOn:
+    - name: infra-controllers
+  path: ./deploy/infrastructure/configs
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

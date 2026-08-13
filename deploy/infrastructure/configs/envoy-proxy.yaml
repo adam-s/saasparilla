@@ -1,0 +1,33 @@
+# How the data plane is exposed — the one place this lab differs from a cloud
+# cluster, stated as configuration rather than hidden in a script.
+#
+# Envoy Gateway defaults its Service to LoadBalancer. kind has no load balancer
+# to answer, so the Service sits `<pending>` and the Gateway reports
+# `Programmed=False: No addresses have been assigned` — everything installed,
+# nothing reachable, and no error anywhere that says why. NodePort is the
+# distribution-appropriate answer: the node IS the edge here.
+#
+# On EKS this file is what changes (back to LoadBalancer, plus the
+# aws-load-balancer-controller annotations) — and it changing ALONE is the
+# GitOps claim of the phase: apps, routes and ordering stay byte-identical.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: edge-proxy
+  namespace: saasparilla
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        type: NodePort
+      envoyDeployment:
+        replicas: 1
+        container:
+          # A lab, and the numbers say so: this shares a ~7.75 GiB Docker VM
+          # with the cluster, the registry, the git server and the app's own
+          # Postgres, Redis and Redpanda.
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi

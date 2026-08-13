@@ -42,18 +42,18 @@ Every tracked top-level entry, so a reader never has to guess:
 - `apps/` — `api` (NestJS: ingestion, `POST /events` idempotent on
   `insertId`, `POST /query`) · `web` (React + Vite + TanStack + shadcn) ·
   `obs-admin` (hand-built PromQL dashboard + budgets board, :5174).
-- `services/scrubber` — Python 3.12 Kafka consumer (uv), the privacy
-  enforcement · `pipeline/` — the Dagster ELT project, at ROOT because
-  IMPLEMENTATION §T8.2 names that path · `connectors/source-<name>` —
-  Airbyte's own layout.
+- `services/scrubber` — Python 3.12 Kafka consumer (uv), privacy enforcement ·
+  `pipeline/` — Dagster ELT, at ROOT because IMPLEMENTATION §T8.2 says so ·
+  `connectors/source-<name>` — Airbyte's own layout.
 - `scripts/` = `.mjs` VERIFIERS and lifecycle drivers; `tools/` = TS
   GENERATORS that write repo files. Placement follows what a file DOES.
 - `obs/` — Prometheus + Grafana compose · `fixtures/` — cross-package test
   data · `perf/budgets.json` — the one budget file every layer reads ·
   `gates/` + `gates.json` — the done-ledger · `docs/` — study tracks +
   `product/` (frozen); `docs/DESIGN.md` is T6.1, unwritten.
-- `.github/` — CI workflow (one `run:` step) + `rulesets/` · `deploy/` — the
-  Kustomize base (`pnpm deploy-lint`) + `toolbox/` · `README.md`, pointers.
+- `.github/` — CI workflow (one `run:`) + `rulesets/` · `deploy/` — Kustomize
+  `base/` + `infrastructure/{controllers,configs}` + `toolbox/` ·
+  `clusters/local/` — Flux CRs only, no workloads · `README.md`, pointers.
 - Each Python project owns a `pyproject.toml` + uv lock; its pytest and ruff
   run inside `pnpm check`, under `--locked` so a stale lock fails.
 
@@ -72,9 +72,9 @@ Every tracked top-level entry, so a reader never has to guess:
   built from HEAD with `RATE_LIMIT_PER_MIN=10000000` (a smaller raise let a
   stress run measure the limiter) plus `pnpm --filter web preview --port
   4173` (never the dev server).
-- `pnpm cluster up|down|status|verify` — the GitOps twin (kind + registry:2);
-  CLIs live in `deploy/toolbox`, never on the host. `up` asserts a pod can
-  pull from the registry.
+- `pnpm cluster up|…` + `pnpm gitops up|push|pull|verify` — the GitOps twin
+  (kind, registry:2, Gitea + `flux bootstrap gitea`); CLIs live in
+  `deploy/toolbox`, never on the host. Each asserts its own path.
 - `docker compose up -d` — Postgres, Redis, Redpanda + Console (:8085).
   `pnpm obs:up` — Prometheus + Grafana (own compose project; the app must
   never need it). `pnpm scrubber` — the Python consumer (:8100).

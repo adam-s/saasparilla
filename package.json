@@ -35,7 +35,8 @@
     "ci-parity": "node scripts/ci-parity.mjs",
     "deploy-lint": "node scripts/deploy-lint.mjs",
     "decision": "node --experimental-strip-types tools/decision.ts",
-    "cluster": "node scripts/cluster.mjs"
+    "cluster": "node scripts/cluster.mjs",
+    "gitops": "node scripts/gitops.mjs"
   },
   "pnpm": {
     "//": "The Kafka client is a librdkafka binding; without its install script there is no addon to load.",
