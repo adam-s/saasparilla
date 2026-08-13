@@ -267,9 +267,16 @@ async function busiestWeek() {
   return days;
 }
 
-const martSnapshot = (days) =>
-  psql(
-    "select md5(string_agg(row, '|' order by row)) from (" +
+/** md5 over every mart column in the window, plus the count of rows that
+ *  SURVIVED the concatenation. `string_agg` skips NULLs silently, so a row
+ *  nulled by one null column would drop out of the hash while `count(*)` still
+ *  counted it — invisible here, because both runs of an idempotent backfill
+ *  would drop the same row. Clause 3's round-trips are guarded the same way;
+ *  this is the fourth one (M7 review round 6). */
+const martSnapshot = async (days) => {
+  const raw = await psql(
+    "select count(*) filter (where row is not null) || '/' || count(*) || ':' || " +
+      "md5(string_agg(row, '|' order by row)) from (" +
       // EVERY column: a hash that omits one cannot see non-determinism in it.
       "  select day::text || ':' || project_id || ':' || sessions || ':' || input_tokens || ':' || " +
       "         output_tokens || ':' || cache_read_tokens || ':' || cache_creation_tokens || ':' || " +
@@ -281,6 +288,10 @@ const martSnapshot = (days) =>
       `  from analytics.mart_tool_stats where day between '${days[0]}'::date and '${days[6]}'::date` +
       ") s",
   );
+  const [counts, hash] = raw.split(":");
+  const [survived, total] = counts.split("/").map(Number);
+  return { survived, total, hash };
+};
 
 async function clauseBackfillIsIdempotent(days) {
   log(`clause 2 — a 7-partition backfill is idempotent (${days[0]} … ${days[6]})`);
@@ -302,19 +313,31 @@ async function clauseBackfillIsIdempotent(days) {
   );
   // Positive precondition: an empty mart hashes identically forever.
   record("the backfill produced rows to compare", rows > 0, `${rows} mart rows`);
+  // …and every one of them is IN the hash. A row nulled by one null column is
+  // skipped by string_agg, and skipped identically on the re-run, so the
+  // idempotency comparison below would not notice it went missing.
+  record(
+    "every mart row is inside the snapshot hash",
+    first.total > 0 && first.survived === first.total,
+    `${first.survived} of ${first.total} rows hashed`,
+  );
 
   for (const day of days) await materialize(day);
   const second = await martSnapshot(days);
-  record("re-running all 7 partitions reproduces identical rows", first === second, `${first} vs ${second}`);
+  record(
+    "re-running all 7 partitions reproduces identical rows",
+    first.hash === second.hash,
+    `${first.hash} vs ${second.hash}`,
+  );
 
   // Deleting a mart and re-materializing reproduces it (IMPLEMENTATION T8.2 AC).
   await psql(`delete from analytics.mart_daily_usage where day = '${days[3]}'::date`);
   const afterDelete = await martSnapshot(days);
-  record("deleting one partition actually changes the snapshot", afterDelete !== first, "guard");
+  record("deleting one partition actually changes the snapshot", afterDelete.hash !== first.hash, "guard");
   await materialize(days[3]);
   record(
     "re-materializing the deleted partition restores it exactly",
-    (await martSnapshot(days)) === first,
+    (await martSnapshot(days)).hash === first.hash,
   );
 }
 
@@ -354,7 +377,10 @@ const MART_ONLY = {
   // No catalog metric reads it: cache.hit_ratio is cache_read ÷ (cache_read +
   // input), so cache_creation_tokens has nothing on the /query side.
   mart_daily_usage: ["cache_creation_tokens"],
-  // The catalog has no duration metric over tool_calls at all.
+  // No catalog metric is sum-of-duration or a duration percentile. `focus.time`
+  // IS seconds over tool_calls, but it MERGES overlapping intervals with a 30 s
+  // floor — the mart's plain sum cannot reconstruct it, and the mart has no
+  // interval column to merge. Both are pinned at unit level in test_marts.py.
   mart_tool_stats: ["duration_ms_sum", "duration_ms_p95"],
 };
 /** The partition key and the provenance stamp — not measurements, so not
@@ -362,10 +388,14 @@ const MART_ONLY = {
 const NOT_A_MEASURE = ["day", "project_id", "tool_name", "materialized_at"];
 
 async function clauseEveryMartColumnIsClassified() {
+  // EVERY mart table, matched by prefix — not a hardcoded pair. Naming the
+  // tables here would move the very defect this check exists to catch up one
+  // level: a third mart's columns would be classified by nobody and the run
+  // would stay green (M7 review round 6 proved it by creating one).
   const rows = (
     await psql(
       "select table_name || ':' || column_name from information_schema.columns " +
-        "where table_schema = 'analytics' and table_name in ('mart_daily_usage', 'mart_tool_stats') " +
+        "where table_schema = 'analytics' and table_name like 'mart\\_%' " +
         "order by table_name, ordinal_position",
     )
   )
@@ -583,8 +613,11 @@ async function clauseMartEqualsQueryTime(days) {
   );
   const martTools = await martRows(
     "mart_tool_stats",
+    // ORDERED: without it Postgres returns heap order, so the mismatches a
+    // failure names vary run to run and the quoted evidence is not
+    // reproducible (M7 review round 6 hit exactly that).
     "select day::text || ':' || tool_name || ':' || calls || ':' || errors " +
-      `from analytics.mart_tool_stats ${window7}`,
+      `from analytics.mart_tool_stats ${window7} order by day, tool_name`,
     `select count(*) from analytics.mart_tool_stats ${window7}`,
   );
 
