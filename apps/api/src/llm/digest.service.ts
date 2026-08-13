@@ -16,6 +16,7 @@ import {
   type DigestInput,
   type DigestProject,
 } from "core";
+import { todayIn } from "../common/dates.ts";
 import { PG_POOL } from "../db.ts";
 import type { QueryRequest, QueryRow } from "../query/query.types.ts";
 import { QueryService } from "../query/query.service.ts";
@@ -32,30 +33,34 @@ export const MAX_DIGEST_OUTPUT_TOKENS = 600;
 
 const METRICS = ["sessions.count", "tokens.total", "cost.estimated", "focus.time"];
 
-const asDate = (value: Date): string => value.toISOString().slice(0, 10);
-
-/** The Monday of `date`'s week, in UTC. Postgres `date_trunc('week')` starts on
- *  Monday too, so the week the API buckets and the week named here are the
- *  same seven days — the mismatch that would otherwise show up as a digest
- *  whose totals do not match its own per-day chart. */
-export function mondayOf(date: Date): Date {
-  const monday = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-  // getUTCDay: 0 = Sunday. Sunday belongs to the week that started six days ago.
-  const shift = (monday.getUTCDay() + 6) % 7;
-  monday.setUTCDate(monday.getUTCDate() - shift);
-  return monday;
+/** Shift a calendar date by whole days. UTC frames the arithmetic; it is not a
+ *  claim about anyone's zone — the same trick `daysBefore` and the web app's
+ *  `addDays` use. */
+function shiftDays(date: string, days: number): string {
+  const shifted = new Date(`${date}T00:00:00Z`);
+  shifted.setUTCDate(shifted.getUTCDate() + days);
+  return shifted.toISOString().slice(0, 10);
 }
 
-/** The last COMPLETE week before `now`, and the one before that for deltas. */
-export function priorWeek(now: Date): { start: string; end: string; previousStart: string } {
-  const thisMonday = mondayOf(now);
-  const start = new Date(thisMonday);
-  start.setUTCDate(start.getUTCDate() - 7);
-  const end = new Date(start);
-  end.setUTCDate(end.getUTCDate() + 6);
-  const previousStart = new Date(start);
-  previousStart.setUTCDate(previousStart.getUTCDate() - 7);
-  return { start: asDate(start), end: asDate(end), previousStart: asDate(previousStart) };
+/** The Monday of `date`'s week. Postgres `date_trunc('week')` starts on Monday
+ *  too, so the week the API buckets and the week named here are the same seven
+ *  days — the mismatch that would otherwise show up as a digest whose totals do
+ *  not match its own per-day chart.
+ *
+ *  Takes a calendar date STRING, not an instant: which week a moment falls in
+ *  depends on the zone, and that decision belongs to the caller (which resolves
+ *  it once, from the analytics timezone) rather than being silently made in UTC
+ *  here while /query answers in a different calendar. */
+export function mondayOf(date: string): string {
+  // getUTCDay: 0 = Sunday. Sunday belongs to the week that started six days ago.
+  const shift = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
+  return shiftDays(date, -shift);
+}
+
+/** The last COMPLETE week before `today`, and the one before that for deltas. */
+export function priorWeek(today: string): { start: string; end: string; previousStart: string } {
+  const start = shiftDays(mondayOf(today), -7);
+  return { start, end: shiftDays(start, 6), previousStart: shiftDays(start, -7) };
 }
 
 const numberOf = (row: QueryRow | undefined, metric: string): number => {
@@ -99,7 +104,12 @@ export class DigestService {
    *  aggregation and the wording are separable failures and should be
    *  separately checkable. */
   async gather(now: Date = new Date()): Promise<DigestInput> {
-    const { start, end, previousStart } = priorWeek(now);
+    // The week is resolved in the ANALYTICS zone, the same calendar /query
+    // buckets in below. Resolving it in UTC while the numbers came back in
+    // another zone is how the prompt came to claim "(UTC)" over figures that
+    // were not.
+    const timezone = this.queries.timezone;
+    const { start, end, previousStart } = priorWeek(todayIn(timezone, now));
     const version = await this.queries.watermarkVersion();
     const run = (over: Partial<QueryRequest>) => this.queries.execute(this.request(over), version);
 
@@ -138,6 +148,7 @@ export class DigestService {
     return {
       weekStart: start,
       weekEnd: end,
+      timezone,
       totals: {
         sessions: numberOf(totalsRow, "sessions.count"),
         tokens: numberOf(totalsRow, "tokens.total"),
@@ -179,15 +190,22 @@ export class DigestService {
     start: string,
     end: string,
   ): Promise<{ id: string; label: string }[]> {
+    // `at time zone`, not a bare `::date`: Postgres would otherwise promote the
+    // date using the SESSION's zone while every other number in this digest
+    // comes from /query in the analytics zone. That is the mart bug M7 fixed
+    // (DECISIONS 2026-08-13 M7), surviving here — a project whose only work
+    // fell in the first hours of Monday could be inside the totals and absent
+    // from "top projects" in the same document. Correct at HEAD only because
+    // the Postgres container happens to default to UTC.
     const { rows } = await this.pool.query<{ id: string; path: string }>(
       `select p.id, p.path
          from sessions s join projects p on p.id = s.project_id
-        where s.started_at >= $1::date
-          and s.started_at < ($2::date + interval '1 day')
+        where s.started_at >= ($1::date)::timestamp at time zone $4
+          and s.started_at < (($2::date + interval '1 day')::timestamp at time zone $4)
         group by p.id, p.path
         order by count(*) desc
         limit $3`,
-      [start, end, TOP_PROJECTS],
+      [start, end, TOP_PROJECTS, this.queries.timezone],
     );
     return rows.map((row) => ({ id: row.id, label: row.path }));
   }

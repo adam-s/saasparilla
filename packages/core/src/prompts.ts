@@ -41,19 +41,25 @@ export interface DigestProject {
 }
 
 export interface DigestInput {
-  /** UTC Monday, YYYY-MM-DD. */
+  /** Monday, YYYY-MM-DD, in `timezone`. */
   weekStart: string;
   weekEnd: string;
+  /** The calendar these seven days belong to — the server's analytics zone.
+   *  Stated to the model rather than assumed: the prompt used to say "(UTC)"
+   *  over numbers that were bucketed somewhere else entirely. */
+  timezone: string;
   totals: { sessions: number; tokens: number; costUsd: number | null; focusSeconds: number };
   /** Busiest first; the caller decides how many make the cut. */
   projects: DigestProject[];
 }
 
 // @2 added the focus-time note; @3 reworded it after a live run showed the
-// model spending a bullet on it. Bumped each time because the rendered text
-// changed, which is the rule: `llm_calls.prompt_version` is only worth
-// recording if it actually identifies the wording that produced an answer.
-export const DIGEST_PROMPT_VERSION = "digest@3";
+// model spending a bullet on it; @4 names the timezone the week belongs to
+// instead of hardcoding "(UTC)", which was false whenever the server bucketed
+// anywhere else. Bumped each time because the rendered text changed, which is
+// the rule: `llm_calls.prompt_version` is only worth recording if it actually
+// identifies the wording that produced an answer.
+export const DIGEST_PROMPT_VERSION = "digest@4";
 
 const usd = (value: number | null): string => (value === null ? "unknown" : `$${value.toFixed(2)}`);
 const hours = (seconds: number): string => `${(seconds / 3600).toFixed(1)}h`;
@@ -76,7 +82,7 @@ export function digestPrompt(input: DigestInput): string {
     "no file contents. Base every statement on the numbers below and never invent",
     "a cause you cannot see in them.",
     "",
-    `Week: ${input.weekStart} to ${input.weekEnd} (UTC).`,
+    `Week: ${input.weekStart} to ${input.weekEnd} (${input.timezone}).`,
     "",
     "TOTALS",
     `- sessions: ${input.totals.sessions}`,

@@ -35,6 +35,7 @@ const CATALOG: PromptMetric[] = [
 const INPUT: DigestInput = {
   weekStart: "2026-08-03",
   weekEnd: "2026-08-09",
+  timezone: "America/New_York",
   totals: { sessions: 40, tokens: 1_234_567, costUsd: 12.5, focusSeconds: 7200 },
   projects: [
     {
@@ -150,7 +151,18 @@ describe("prompt versions", () => {
   it("are stated, so every audit row attributes an answer to a wording", () => {
     // These are the values written to llm_calls.prompt_version. Changing a
     // template without bumping one makes every historical row a lie.
-    expect(DIGEST_PROMPT_VERSION).toBe("digest@3");
+    expect(DIGEST_PROMPT_VERSION).toBe("digest@4");
     expect(ASK_PROMPT_VERSION).toBe("ask@1");
   });
 });
+
+describe("the digest prompt names its calendar", () => {
+  it("states the timezone the week belongs to, not a hardcoded UTC", () => {
+    // @4. The prompt used to say "(UTC)" over numbers bucketed in whatever zone
+    // the server ran in — true only by accident. A model told the wrong
+    // calendar has no way to notice, and the digest reads just as plausibly.
+    expect(digestPrompt(INPUT)).toContain("2026-08-03 to 2026-08-09 (America/New_York)")
+    expect(digestPrompt({ ...INPUT, timezone: "UTC" })).toContain("(UTC)")
+    expect(digestPrompt(INPUT)).not.toContain("(UTC)")
+  })
+})

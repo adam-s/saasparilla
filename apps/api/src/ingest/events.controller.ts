@@ -7,7 +7,7 @@ import { ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { ApiError } from "../common/errors.ts";
 import { RateLimitGuard } from "../common/rate-limit.guard.ts";
 import { EventsService } from "./events.service.ts";
-import type { HookPayload } from "./hook-reduce.ts";
+import { parseTimestamp, type HookPayload } from "./hook-reduce.ts";
 
 const ALLOWED_EVENT_FIELDS = new Set(["insertId", "type", "occurredAt", "payload"]);
 
@@ -53,10 +53,19 @@ export class EventsController {
       throw new ApiError("VALIDATION", "type is required and must be a non-empty string.", {
         field: "type",
       });
-    if (typeof occurredAt !== "string" || Number.isNaN(Date.parse(occurredAt)))
+    // parseTimestamp, not Date.parse: the same ISO-8601 grammar the hook
+    // reducers enforce on both sides (hook-reduce.ts / reduce.py). Date.parse
+    // accepted `2026/08/12` — which both reducers deliberately reject — and read
+    // a zone-less string as the SERVER's local time while Python read it as UTC,
+    // the four-hour divergence M6 fixed for the reduce pair and left on this,
+    // the public door. The error message already promised ISO-8601; now it is
+    // true.
+    const occurredAtMs = parseTimestamp(occurredAt);
+    if (Number.isNaN(occurredAtMs))
       throw new ApiError(
         "VALIDATION",
-        "occurredAt is required and must be an ISO-8601 timestamp, e.g. 2026-08-12T17:00:00Z.",
+        "occurredAt is required and must be an ISO-8601 timestamp, e.g. 2026-08-12T17:00:00Z. " +
+          "A timestamp with no zone designator is read as UTC.",
         { field: "occurredAt" },
       );
     if (typeof payload !== "object" || payload === null || Array.isArray(payload))
@@ -67,7 +76,7 @@ export class EventsController {
     const deduped = await this.events.ingest({
       insertId,
       type,
-      occurredAt: new Date(occurredAt).toISOString(),
+      occurredAt: new Date(occurredAtMs).toISOString(),
       payload: payload as Record<string, unknown>,
     });
     return { deduped };

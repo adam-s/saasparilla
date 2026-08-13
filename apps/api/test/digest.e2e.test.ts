@@ -175,7 +175,7 @@ describe("generating and storing", () => {
     expect(result.weekStart).toBe(WEEK_START);
     const { rows } = await pool.query("select * from digests");
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ body_md: "- one\n- two", model: "m", prompt_version: "digest@3" });
+    expect(rows[0]).toMatchObject({ body_md: "- one\n- two", model: "m", prompt_version: "digest@4" });
     // input_summary lets a digest be explained later without re-running the
     // query it summarized — the prompt itself is never stored.
     expect(rows[0].input_summary.totals.sessions).toBe(4);

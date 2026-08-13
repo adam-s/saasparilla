@@ -12,7 +12,7 @@ for.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -30,6 +30,22 @@ class UsageEvent(BaseModel):
     type: str = Field(min_length=1)
     occurred_at: datetime = Field(alias="occurredAt")
     payload: dict[str, Any]
+
+    @field_validator("occurred_at")
+    @classmethod
+    def aware_utc(cls, value: datetime) -> datetime:
+        """A timestamp with no zone designator is UTC.
+
+        Pydantic parses `2026-08-12T17:00:00` (and a bare date) into a NAIVE
+        datetime, which psycopg then hands to a `timestamptz` column for the
+        DATABASE SESSION's zone to interpret — so the same message would land
+        at a different instant depending on where the consumer's connection
+        happened to be pointed. `reduce.py:_parse_iso` already states this
+        convention, but that function is explicitly not on the consume path;
+        this model is. Same rule, now on the model that actually feeds the
+        write, and the same rule the API's `/events` grammar enforces.
+        """
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
     @field_validator("insert_id", "type")
     @classmethod

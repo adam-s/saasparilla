@@ -58,6 +58,48 @@ describe("POST /events", () => {
     payload: { toolId: "vs-code" },
   };
 
+  // The grammar, at the public door. `Date.parse` used to accept anything it
+  // felt like and read a zone-less string as the SERVER's local time, while the
+  // hook reducers read the same string as UTC — the four-hour divergence M6
+  // pinned across the reduce pair and left on this endpoint. These cases run
+  // under the suite's own zone, so a regression to Date.parse shows up as a
+  // wrong stored instant rather than as nothing at all.
+  it("reads a zone-less timestamp as UTC, not as the server's local time", async () => {
+    const res = await http()
+      .post("/events")
+      .send({ ...valid, insertId: "tz-naive", occurredAt: "2026-08-12T17:00:00" });
+    expect(res.status).toBe(202);
+    const { rows } = await pool.query<{ occurred_at: Date }>(
+      "select occurred_at from events where insert_id = $1",
+      ["tz-naive"],
+    );
+    expect(rows[0]!.occurred_at.toISOString()).toBe("2026-08-12T17:00:00.000Z");
+  });
+
+  it("normalises an offset timestamp to the same instant", async () => {
+    const res = await http()
+      .post("/events")
+      .send({ ...valid, insertId: "tz-offset", occurredAt: "2026-08-12T13:00:00-04:00" });
+    expect(res.status).toBe(202);
+    const { rows } = await pool.query<{ occurred_at: Date }>(
+      "select occurred_at from events where insert_id = $1",
+      ["tz-offset"],
+    );
+    expect(rows[0]!.occurred_at.toISOString()).toBe("2026-08-12T17:00:00.000Z");
+  });
+
+  it("rejects the date shapes both reducers deliberately reject", async () => {
+    // `2026/08/12` and prose dates parse happily in JS and not in Python. An
+    // endpoint that accepted them was writing rows no reducer could have made.
+    for (const occurredAt of ["2026/08/12", "August 12, 2026 17:00:00", "not-a-date"]) {
+      const res = await http()
+        .post("/events")
+        .send({ ...valid, insertId: `bad-${occurredAt}`, occurredAt });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("VALIDATION");
+    }
+  });
+
   it("202 { deduped: false } then { deduped: true }", async () => {
     const first = await http().post("/events").send(valid);
     expect(first.status).toBe(202);
