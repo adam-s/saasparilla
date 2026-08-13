@@ -39,12 +39,14 @@ import {
   CLUSTER,
   KUBECONFIG_FETCH,
   NODE_NET,
+  REGISTRY,
   REGISTRY_PORT,
   ROOT,
   addressOn,
   docker,
   exists,
   kubectl,
+  noteComposeStack,
   preflight,
   run,
   running,
@@ -273,8 +275,18 @@ function push({ quiet = false } = {}) {
  *  pod instead of assuming it. `fallthrough` matters: without it CoreDNS
  *  answers NXDOMAIN for every other name it would have resolved. */
 function teachClusterDns() {
-  const address = addressOn(GITEA);
+  // Two names, two planes. The git server is read by source-controller; the
+  // REGISTRY is read by image-reflector-controller — both pods, neither able
+  // to use `localhost:5000`, which on the node means the registry and in a pod
+  // means the pod. The manifests keep `localhost:5000` because containerd on
+  // the NODE resolves it through certs.d; the scanner uses the name below.
+  const hosts = [
+    [addressOn(GITEA), GITEA_HOST],
+    [addressOn(REGISTRY), REGISTRY],
+  ];
+  const address = hosts[0][0];
   if (address === "") die(`${GITEA} has no address on the ${NODE_NET} network`);
+  if (hosts[1][0] === "") die(`${REGISTRY} has no address on the ${NODE_NET} network`);
 
   const corefile = kubectl(
     "-n kube-system get configmap coredns -o jsonpath='{.data.Corefile}'",
@@ -285,7 +297,8 @@ function teachClusterDns() {
   // Re-runnable: strip any block this script wrote before adding the current
   // address, so a Gitea container that came back on a new IP is corrected
   // rather than shadowed by a stale entry.
-  const block = `    hosts {\n        ${address} ${GITEA_HOST}\n        fallthrough\n    }`;
+  const entries = hosts.map(([ip, name]) => `        ${ip} ${name}`).join("\n");
+  const block = `    hosts {\n${entries}\n        fallthrough\n    }`;
   const stripped = corefile.replace(/ {4}hosts \{[\s\S]*?\n {4}\}\n/g, "");
   const patched = stripped.replace(/^(\s*ready\s*)$/m, `$1\n${block}`);
   if (!patched.includes(GITEA_HOST)) die("could not splice a hosts block into the Corefile");
@@ -301,7 +314,8 @@ function teachClusterDns() {
     die("could not apply the patched CoreDNS ConfigMap");
   kubectl("-n kube-system rollout restart deployment coredns", { quiet: true });
   kubectl("-n kube-system rollout status deployment coredns --timeout=90s", { quiet: true });
-  console.log(`  ok    CoreDNS resolves ${GITEA_HOST} → ${address} (pods, not just containers)`);
+  for (const [ip, name] of hosts)
+    console.log(`  ok    CoreDNS resolves ${name} → ${ip} (pods, not just containers)`);
 }
 
 function bootstrap(token) {
@@ -468,6 +482,7 @@ function status() {
 
 function up() {
   preflight();
+  noteComposeStack();
   if (!toolbox(`kind get clusters 2>/dev/null | grep -qx ${CLUSTER} && echo yes`, {
     network: false,
     quiet: true,

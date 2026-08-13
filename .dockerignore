@@ -1,0 +1,19 @@
+# The build context is the REPO ROOT (api and the two SPAs depend on the `core`
+# workspace package), so without this every image build would upload
+# node_modules, both dist trees, the transcripts-derived temp/ directory and
+# the .git history — slow, and the last two have no business in an image.
+node_modules
+**/node_modules
+dist
+**/dist
+.git
+temp
+docs/temp
+gates
+obs
+gitea-data
+**/.venv
+**/__pycache__
+**/*.tsbuildinfo
+.env
+.env.*

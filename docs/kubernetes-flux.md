@@ -160,11 +160,13 @@ in CI.
    liveness/readiness probes — the payoff of the phase-4 health module.
 4. **The AWS leg (decided: option a — real AWS at hobby cost; now the
    *paid mirror of a loop already proven locally*).** One `t4g.small` EC2
-   (ARM, ~$12/mo, stoppable) running **k3s** — the same k3s the local twin
-   used (k3d IS k3s-in-docker, so even the distribution matches); Flux
-   bootstrapped to `clusters/aws/` in the same repo; swap Gitea→GitHub and
-   registry:2→ECR and *nothing else changes* — that substitution being
-   boring is the whole GitOps lesson. Postgres/Redis in-cluster with a
+   (ARM, ~$12/mo, stoppable) running **k3s** — a DIFFERENT distribution from
+   the local twin, which is kind/upstream (DECISIONS resolved this by
+   precedence; the old "even the distribution matches" line assumed k3d and
+   was wrong). What transfers is the GitOps loop, not the distro: Flux
+   bootstrapped to `clusters/aws/` in the same repo; swap Gitea→GitHub,
+   registry:2→ECR, and NodePort→LoadBalancer in the EnvoyProxy CR, and
+   *nothing else changes* — that substitution being boring is the lesson. Postgres/Redis in-cluster with a
    small PVC (a lab, not HA — say so). The **EKS mapping is spoken, not
    paid for**: k3s node ↔ managed node group/Karpenter, k3s ServiceLB ↔
    aws-load-balancer-controller, local kubeconfig ↔ Access Entries, manual
@@ -177,3 +179,50 @@ Done when: `flux get kustomizations` is all Ready on **both** clusters; a
 a Deployment heals within a reconcile interval; stop/start of the instance
 resumes clean; and you can give the Flux-vs-Argo answer and the k3s→EKS
 mapping without notes.
+
+## As built (M9) — the facts the exercise actually taught
+
+Written after doing it, and each line here corrects something the sections
+above imply but do not say. Operating detail lives in
+[.agents/skills/cluster-loop](../.agents/skills/cluster-loop/SKILL.md).
+
+1. **Bootstrap requires HTTPS.** Flux's git client refuses to send basic auth
+   over plain HTTP ("basic auth cannot be sent over HTTP") with **no override
+   flag**, so `flux bootstrap gitea --hostname http://…` cannot work at all.
+   The lab Gitea serves a self-signed cert whose SANs cover both the
+   in-cluster name and `localhost`; `--ca-file` puts that CA into the
+   flux-system secret, where source-controller reads it thereafter.
+2. **Two names for one registry.** Manifests keep `localhost:5000/...`, which
+   **containerd on the node** resolves via `certs.d`; the ImageRepository
+   scanner is a *pod*, where `localhost` is the pod, so it uses
+   `saasparilla-registry:5000`. Automation may therefore rewrite tags, never
+   hosts.
+3. **`$imagepolicy` marker placement is load-bearing.** `:tag` on a
+   Deployment's `image:` line replaces the **entire reference** with a bare
+   tag — the cluster then tries to pull an image literally named `0.1.1`.
+   `:tag` belongs on `newTag:` in a kustomization `images:` transformer; the
+   plain form (no suffix) replaces a full reference.
+4. **kind has no load balancer.** Envoy Gateway's default LoadBalancer Service
+   never gets an address, so the Gateway reports
+   `Programmed=False: No addresses have been assigned` with every controller
+   healthy. Expose NodePort via an EnvoyProxy CR on the GatewayClass
+   `parametersRef` — the one file the EKS leg swaps.
+5. **Gateway API status can be stale.** A controller that stops managing an
+   object leaves its last status behind: a Gateway pointed at a nonexistent
+   class still reads `Programmed=True`. Check status *against the current
+   spec*, never alone.
+6. **`enableServiceLinks` is a footgun.** Kubernetes injects `<SERVICE>_PORT`
+   Docker-link variables into every pod; a Service named `scrubber` shadowed
+   the scrubber's own `SCRUBBER_PORT` config and crash-looped it.
+7. **A stuck Kustomization ignores reconcile requests.** With `wait: true` it
+   holds its full timeout on a rollout that cannot succeed. `flux suspend`
+   then `flux resume` is the only fast way out.
+8. **Migrations belong in an initContainer, not a Job.** Image automation
+   rewrites the tag, a Job's pod template is immutable, and the Kustomization
+   then fails with "field is immutable" on exactly the event GitOps exists for.
+
+Corrected claim: the local twin's pods resolved the Docker-network alias
+*without* the CoreDNS hosts entry this repo installs — on Docker Desktop the
+node's resolver is routable. The entry is kept for determinism across Docker
+flavours, and `pnpm gitops verify` now proves resolution **from inside a pod**
+rather than inferring it from a container on the same network.

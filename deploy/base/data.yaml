@@ -34,6 +34,10 @@ spec:
     metadata:
       labels: { app: postgres }
     spec:
+      # Same hazard as the apps (see apps.yaml): a Service named `postgres`
+      # injects POSTGRES_PORT=tcp://IP:5432 into every pod in the namespace,
+      # and this container reads POSTGRES_* for its own configuration.
+      enableServiceLinks: false
       containers:
         - name: postgres
           image: postgres:16-alpine

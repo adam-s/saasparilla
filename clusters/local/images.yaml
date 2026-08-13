@@ -1,0 +1,147 @@
+# Image automation: the half of the loop that runs without a human.
+#
+#   pnpm images push  →  ImageRepository scans  →  ImagePolicy picks the newest
+#   →  ImageUpdateAutomation commits the new tag to Gitea  →  the cluster rolls
+#
+# No kubectl, no `flux` command, and nothing in this repo applies a manifest —
+# a tag appearing in a registry is the entire trigger.
+#
+# TWO NAMES FOR ONE REGISTRY, and this is the part worth understanding. The
+# manifests say `localhost:5000/...` because the thing that pulls them is
+# containerd ON THE NODE, where certs.d maps that name to the registry
+# container. The scanner below is a POD, where `localhost` is the pod itself —
+# so it addresses the registry by a name CoreDNS resolves. Both are correct for
+# their own plane, and the `:tag` setter is what keeps them from fighting: the
+# automation rewrites only the TAG in a manifest, never the host.
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: api
+  namespace: flux-system
+spec:
+  # The registry container's name on the kind network, pinned in CoreDNS by
+  # `pnpm gitops up` so the answer does not depend on the Docker flavour.
+  image: saasparilla-registry:5000/saasparilla-api
+  interval: 1m
+  # Plain HTTP. registry:2 here has no TLS, and this field is how that is
+  # ADMITTED rather than worked around — on ECR it is deleted, and nothing else
+  # in this file changes.
+  insecure: true
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: api
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: api
+  policy:
+    semver:
+      # Any 0.1.x. The version is the interface between a build and the
+      # cluster, which is why `latest` is rejected by deploy-lint: a policy
+      # cannot order tags that do not sort.
+      range: ">=0.1.0 <0.2.0"
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: web
+  namespace: flux-system
+spec:
+  image: saasparilla-registry:5000/saasparilla-web
+  interval: 1m
+  insecure: true
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: web
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: web
+  policy:
+    semver:
+      range: ">=0.1.0 <0.2.0"
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: obs-admin
+  namespace: flux-system
+spec:
+  image: saasparilla-registry:5000/saasparilla-obs-admin
+  interval: 1m
+  insecure: true
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: obs-admin
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: obs-admin
+  policy:
+    semver:
+      range: ">=0.1.0 <0.2.0"
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: scrubber
+  namespace: flux-system
+spec:
+  image: saasparilla-registry:5000/saasparilla-scrubber
+  interval: 1m
+  insecure: true
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: scrubber
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: scrubber
+  policy:
+    semver:
+      range: ">=0.1.0 <0.2.0"
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageUpdateAutomation
+metadata:
+  name: apps
+  namespace: flux-system
+spec:
+  interval: 1m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  git:
+    checkout:
+      ref:
+        branch: main
+    commit:
+      author:
+        name: fluxcdbot
+        email: fluxcdbot@saasparilla.local
+      # The message is the audit trail: which object, which tag, and what it
+      # replaced — recoverable from `git log` alone, months later, without the
+      # cluster. `.Changed` is the controller's CURRENT template data; the
+      # older `.Updated` was removed, and the controller says so in its Ready
+      # condition rather than committing something malformed:
+      # "template uses removed '.Updated' field. Please use '.Changed'".
+      messageTemplate: |
+        chore(deploy): roll to the images the registry now holds
+
+        {{ range $resource, $changes := .Changed.Objects -}}
+        - {{ $resource.Kind }}/{{ $resource.Name }}
+        {{- range $change := $changes }}
+            {{ $change.OldValue }} → {{ $change.NewValue }}
+        {{- end }}
+        {{ end -}}
+    push:
+      branch: main

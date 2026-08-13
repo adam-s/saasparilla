@@ -86,11 +86,19 @@ export function preflight() {
       process.exit(1);
     }
   }
-  // The Docker VM here is ~7.75 GiB. The compose stack plus a cluster plus
-  // image builds does not fit comfortably, and the in-cluster-broker decision
-  // (DECISIONS M9 broker-1) means the lab does not NEED compose: the cluster
-  // runs its own Postgres, Redis and Redpanda. Warned rather than enforced —
-  // stopping the maintainer's stack without asking is not this script's call.
+}
+
+/** The Docker VM here is ~7.75 GiB. The compose stack plus a cluster plus
+ *  image builds does not fit comfortably, and the in-cluster-broker decision
+ *  (DECISIONS M9 broker-1) means the lab does not NEED compose: the cluster
+ *  runs its own Postgres, Redis and Redpanda. Warned rather than enforced —
+ *  stopping the maintainer's stack without asking is not this script's call.
+ *
+ *  Called from the human-facing verbs (`up`, `status`) only, NOT from
+ *  preflight: `cluster exec`'s stdout is parsed by drills and callers, and a
+ *  note printed above every result forced a `tail -n +N` on every consumer —
+ *  advisory text on a machine-read channel is its own kind of bug. */
+export function noteComposeStack() {
   const appStack = docker(["compose", "ps", "-q"], { quiet: true }).out.trim();
   if (appStack !== "")
     console.log(

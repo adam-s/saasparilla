@@ -20,3 +20,19 @@ labels:
   - includeSelectors: false
     pairs:
       app.kubernetes.io/part-of: saasparilla
+
+# The version the cluster runs, in ONE place. Image automation rewrites ONLY
+# these newTag fields (the :tag setter), so the Deployments keep their full,
+# lint-pinned `localhost:5000/...` refs — the host containerd resolves — while
+# the scanner reads `saasparilla-registry:5000`. Seen the wrong way first: a
+# :tag marker on a Deployment's `image:` line replaces the WHOLE ref with a
+# bare tag, and the cluster dutifully tried to pull an image named "0.1.1".
+images:
+  - name: localhost:5000/saasparilla-api
+    newTag: 0.1.1 # {"$imagepolicy": "flux-system:api:tag"}
+  - name: localhost:5000/saasparilla-web
+    newTag: 0.1.1 # {"$imagepolicy": "flux-system:web:tag"}
+  - name: localhost:5000/saasparilla-obs-admin
+    newTag: 0.1.1 # {"$imagepolicy": "flux-system:obs-admin:tag"}
+  - name: localhost:5000/saasparilla-scrubber
+    newTag: 0.1.1 # {"$imagepolicy": "flux-system:scrubber:tag"}

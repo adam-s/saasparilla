@@ -27,8 +27,8 @@ kind: Service
 metadata:
   name: api
 spec:
-  selector: { app: api }
-  ports: [{ port: 3001, targetPort: 3001, name: http }]
+  selector: {app: api}
+  ports: [{port: 3001, targetPort: 3001, name: http}]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -37,40 +37,67 @@ metadata:
 spec:
   replicas: 1
   selector:
-    matchLabels: { app: api }
+    matchLabels: {app: api}
   template:
     metadata:
-      labels: { app: api }
+      labels: {app: api}
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "3001"
         prometheus.io/path: /metrics
     spec:
+      # Migrations run before the API does, from the SAME image, so the schema
+      # a pod expects and the code that expects it ship as one artifact.
+      #
+      # An initContainer rather than a Job on purpose: image automation rewrites
+      # the tag below on every release, a Job's pod template is IMMUTABLE, and
+      # a re-applied Job with a changed image fails the whole Kustomization with
+      # "field is immutable" — GitOps would break on exactly the event it exists
+      # to handle. This also retries by itself while Postgres is still starting,
+      # which is the ordering a fresh cluster always hits.
+      # Kubernetes injects a legacy Docker-link variable for every Service in
+      # the namespace — a Service named `scrubber` becomes
+      # SCRUBBER_PORT=tcp://10.96.156.201:8100 in EVERY pod. The scrubber reads
+      # SCRUBBER_PORT as its own listen port and died on
+      # "invalid literal for int(): 'tcp://10.96.156.201:8100'". The collision
+      # is silent, it depends on what else is deployed beside you, and it is
+      # off by default in no cluster. Turned off here for all four apps rather
+      # than renaming one variable: the next collision would be someone else's.
+      enableServiceLinks: false
+      initContainers:
+        - name: migrate
+          image: localhost:5000/saasparilla-api:0.1.0
+          command: ["node", "--experimental-strip-types", "migrations/migrate.ts"]
+          envFrom:
+            - configMapRef: {name: saasparilla-config}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 256Mi}
       containers:
         - name: api
           image: localhost:5000/saasparilla-api:0.1.0
-          ports: [{ containerPort: 3001, name: http }]
+          ports: [{containerPort: 3001, name: http}]
           envFrom:
-            - configMapRef: { name: saasparilla-config }
+            - configMapRef: {name: saasparilla-config}
           readinessProbe:
-            httpGet: { path: /healthz, port: http }
+            httpGet: {path: /healthz, port: http}
             initialDelaySeconds: 5
             periodSeconds: 5
           livenessProbe:
-            tcpSocket: { port: http }
+            tcpSocket: {port: http}
             initialDelaySeconds: 30
             periodSeconds: 20
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 768Mi }
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: web
 spec:
-  selector: { app: web }
-  ports: [{ port: 80, targetPort: 80, name: http }]
+  selector: {app: web}
+  ports: [{port: 80, targetPort: 80, name: http}]
 ---
 # `web` and `obs-admin` are static bundles behind nginx: `vite build` output,
 # not a node process. Nothing to be deep about, so both probes are the same
@@ -82,34 +109,43 @@ metadata:
 spec:
   replicas: 1
   selector:
-    matchLabels: { app: web }
+    matchLabels: {app: web}
   template:
     metadata:
-      labels: { app: web }
+      labels: {app: web}
     spec:
+      # Kubernetes injects a legacy Docker-link variable for every Service in
+      # the namespace — a Service named `scrubber` becomes
+      # SCRUBBER_PORT=tcp://10.96.156.201:8100 in EVERY pod. The scrubber reads
+      # SCRUBBER_PORT as its own listen port and died on
+      # "invalid literal for int(): 'tcp://10.96.156.201:8100'". The collision
+      # is silent, it depends on what else is deployed beside you, and it is
+      # off by default in no cluster. Turned off here for all four apps rather
+      # than renaming one variable: the next collision would be someone else's.
+      enableServiceLinks: false
       containers:
         - name: web
           image: localhost:5000/saasparilla-web:0.1.0
-          ports: [{ containerPort: 80, name: http }]
+          ports: [{containerPort: 80, name: http}]
           readinessProbe:
-            httpGet: { path: /, port: http }
+            httpGet: {path: /, port: http}
             initialDelaySeconds: 3
             periodSeconds: 10
           livenessProbe:
-            httpGet: { path: /, port: http }
+            httpGet: {path: /, port: http}
             initialDelaySeconds: 15
             periodSeconds: 20
           resources:
-            requests: { cpu: 20m, memory: 32Mi }
-            limits: { memory: 128Mi }
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: obs-admin
 spec:
-  selector: { app: obs-admin }
-  ports: [{ port: 80, targetPort: 80, name: http }]
+  selector: {app: obs-admin}
+  ports: [{port: 80, targetPort: 80, name: http}]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -118,34 +154,43 @@ metadata:
 spec:
   replicas: 1
   selector:
-    matchLabels: { app: obs-admin }
+    matchLabels: {app: obs-admin}
   template:
     metadata:
-      labels: { app: obs-admin }
+      labels: {app: obs-admin}
     spec:
+      # Kubernetes injects a legacy Docker-link variable for every Service in
+      # the namespace — a Service named `scrubber` becomes
+      # SCRUBBER_PORT=tcp://10.96.156.201:8100 in EVERY pod. The scrubber reads
+      # SCRUBBER_PORT as its own listen port and died on
+      # "invalid literal for int(): 'tcp://10.96.156.201:8100'". The collision
+      # is silent, it depends on what else is deployed beside you, and it is
+      # off by default in no cluster. Turned off here for all four apps rather
+      # than renaming one variable: the next collision would be someone else's.
+      enableServiceLinks: false
       containers:
         - name: obs-admin
           image: localhost:5000/saasparilla-obs-admin:0.1.0
-          ports: [{ containerPort: 80, name: http }]
+          ports: [{containerPort: 80, name: http}]
           readinessProbe:
-            httpGet: { path: /, port: http }
+            httpGet: {path: /, port: http}
             initialDelaySeconds: 3
             periodSeconds: 10
           livenessProbe:
-            httpGet: { path: /, port: http }
+            httpGet: {path: /, port: http}
             initialDelaySeconds: 15
             periodSeconds: 20
           resources:
-            requests: { cpu: 20m, memory: 32Mi }
-            limits: { memory: 128Mi }
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: scrubber
 spec:
-  selector: { app: scrubber }
-  ports: [{ port: 8100, targetPort: 8100, name: http }]
+  selector: {app: scrubber}
+  ports: [{port: 8100, targetPort: 8100, name: http}]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -158,32 +203,41 @@ spec:
   # the GitOps loop rather than consumer-group rebalancing.
   replicas: 1
   selector:
-    matchLabels: { app: scrubber }
+    matchLabels: {app: scrubber}
   template:
     metadata:
-      labels: { app: scrubber }
+      labels: {app: scrubber}
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8100"
         prometheus.io/path: /metrics
     spec:
+      # Kubernetes injects a legacy Docker-link variable for every Service in
+      # the namespace — a Service named `scrubber` becomes
+      # SCRUBBER_PORT=tcp://10.96.156.201:8100 in EVERY pod. The scrubber reads
+      # SCRUBBER_PORT as its own listen port and died on
+      # "invalid literal for int(): 'tcp://10.96.156.201:8100'". The collision
+      # is silent, it depends on what else is deployed beside you, and it is
+      # off by default in no cluster. Turned off here for all four apps rather
+      # than renaming one variable: the next collision would be someone else's.
+      enableServiceLinks: false
       containers:
         - name: scrubber
           image: localhost:5000/saasparilla-scrubber:0.1.0
-          ports: [{ containerPort: 8100, name: http }]
+          ports: [{containerPort: 8100, name: http}]
           envFrom:
-            - configMapRef: { name: saasparilla-config }
+            - configMapRef: {name: saasparilla-config}
           # Both probes hit the same endpoint here, and correctly: it reports
           # the consumer, so "not consuming" should both remove this pod from
           # the Service and restart it.
           readinessProbe:
-            httpGet: { path: /healthz, port: http }
+            httpGet: {path: /healthz, port: http}
             initialDelaySeconds: 5
             periodSeconds: 5
           livenessProbe:
-            httpGet: { path: /healthz, port: http }
+            httpGet: {path: /healthz, port: http}
             initialDelaySeconds: 30
             periodSeconds: 20
           resources:
-            requests: { cpu: 100m, memory: 128Mi }
-            limits: { memory: 512Mi }
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}

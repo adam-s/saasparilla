@@ -32,6 +32,7 @@ import {
   docker,
   exists,
   kubectl,
+  noteComposeStack,
   preflight,
   running,
   toolbox,
@@ -70,6 +71,7 @@ nodes:
 
 function up() {
   preflight();
+  noteComposeStack();
   ensureRegistry();
 
   const already = toolbox(`kind get clusters 2>/dev/null | grep -qx ${CLUSTER} && echo yes || echo no`, {
@@ -224,6 +226,7 @@ switch (command) {
     break;
   case "status":
     preflight();
+    noteComposeStack();
     status();
     break;
   case "verify":

@@ -36,7 +36,8 @@
     "deploy-lint": "node scripts/deploy-lint.mjs",
     "decision": "node --experimental-strip-types tools/decision.ts",
     "cluster": "node scripts/cluster.mjs",
-    "gitops": "node scripts/gitops.mjs"
+    "gitops": "node scripts/gitops.mjs",
+    "images": "node scripts/images.mjs"
   },
   "pnpm": {
     "//": "The Kafka client is a librdkafka binding; without its install script there is no addon to load.",

@@ -105,6 +105,23 @@ Rules, learned the hard way in goldseam:
   failing): trace both implementations on the same fixture, diff the two
   r1 timelines line-by-line.
 
+## Cluster symptoms that name their own cause (M9)
+
+The full catalogue and the commands live in
+[.agents/skills/cluster-loop](../.agents/skills/cluster-loop/SKILL.md); these
+are the ones whose message points somewhere other than the fault.
+
+| Message | Actual cause |
+| --- | --- |
+| `basic auth cannot be sent over HTTP` | the git server is plain HTTP; Flux has no override — it must be HTTPS |
+| `authentication required: Failed to authenticate user` | a token rotation revoked the credential Flux already holds |
+| `No addresses have been assigned to the Gateway` | kind has no load balancer; the data plane needs NodePort |
+| `invalid literal for int(): 'tcp://10.96…'` | a Service name injected `<NAME>_PORT` over the app's own config key |
+| `field is immutable` after a release | automation rewrote a Job's image; migrations belong in an initContainer |
+| `ErrImagePull` on a tag-shaped name | an `$imagepolicy` `:tag` marker sat on an `image:` line and ate the whole ref |
+| a Kustomization ignoring `flux reconcile` | it is mid-reconcile under `wait: true`; `flux suspend` + `resume` |
+| status says `True` but nothing works | Gateway API status is stale — the controller stopped managing the object |
+
 ## Builder integration
 
 The one-shot builder ([product/07-agent-runbook.md](product/07-agent-runbook.md))

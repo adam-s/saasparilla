@@ -1,0 +1,35 @@
+# The application layer. Last in the chain, and the only Kustomization whose
+# Ready condition means the product is actually running.
+#
+# `dependsOn: infra-configs` is load-bearing twice over: the namespace this
+# targets is created there, and the HTTPRoutes that publish these Services are
+# there too. Applying apps first would fail on a missing namespace — the kind
+# of error that reads as a Flux problem and is an ordering problem.
+#
+# `targetNamespace` is what keeps deploy/base env-agnostic: the base names no
+# namespace at all, so the same directory can land in `saasparilla-staging`
+# from a second Kustomization with nothing copied or forked.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  # Longer than the infrastructure layers: this one waits for Postgres, Redis
+  # and Redpanda to be healthy, for the API's migration initContainer to run,
+  # and for four rollouts to complete on a laptop-sized cluster.
+  timeout: 15m
+  dependsOn:
+    - name: infra-configs
+  path: ./deploy/base
+  targetNamespace: saasparilla
+  prune: true
+  # Ready means HEALTHY here — every Deployment rolled out. Without it, Ready
+  # would mean "the YAML was accepted", and an ImagePullBackOff across all four
+  # apps would report green.
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

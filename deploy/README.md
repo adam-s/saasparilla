@@ -88,11 +88,26 @@ Kubeconform and friends check *shape*. These check *agreement*:
   DAG, `prune`/`wait` are on, and no workload is parked there. Without `wait`,
   Ready means *applied* — and configs would race the CRDs they need
 
-## Not here yet
+## How a new version gets here (T10.3)
 
-Images are named `localhost:5000/saasparilla-*` but **nothing builds them yet**
-— api, web and obs-admin have no Dockerfile. That, the `apps` Kustomization
-that applies this base, and the `$imagepolicy` markers Flux needs are T10.3,
-where they are exercised rather than asserted. Until then the HTTPRoutes are
-correctly `Accepted` and correctly `ResolvedRefs=False`: the edge exists, the
-backends do not.
+```sh
+pnpm images build 0.1.1 && pnpm images push 0.1.1
+```
+
+…and then nothing. `ImageRepository` scans the registry, `ImagePolicy` picks
+the newest `0.1.x`, `ImageUpdateAutomation` commits the tag to Gitea, and the
+`apps` Kustomization rolls it out. No kubectl, no `flux` command, no manifest
+applied by hand — the tag appearing in a registry is the whole trigger.
+`pnpm gitops pull` brings the bot's commit back into this working tree.
+
+The version lives in ONE place: the base `kustomization.yaml`'s `images:`
+transformer, whose `newTag:` lines carry the `# {"$imagepolicy":
+"flux-system:<app>:tag"}` markers. NOT on the Deployments' `image:` lines — a
+`:tag` marker there replaces the whole reference with a bare tag, which is the
+mistake that shipped once and is now a deploy-lint check (`markers ↔
+policies`, both directions: a typo'd marker never updates; a policy no marker
+reads scans for nothing). The `:tag` form matters because the manifests
+address the registry as `localhost:5000` (**containerd on the node** resolves
+that through `certs.d`) while the scanner is a pod addressing
+`saasparilla-registry:5000`. Two names for one registry, each correct in its
+own plane — so automation rewrites the tag and never the host.

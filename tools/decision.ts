@@ -40,6 +40,13 @@ if (text === "") {
   console.error('usage: pnpm decision [--section <name>] "M9 thing: what, and WHY"');
   process.exit(2);
 }
+// A flag this tool does not know is not an entry. `pnpm decision --help`
+// once appended the literal line "- 2026-08-13 --help" to the log, which then
+// had to be hand-deleted from the one file whose whole point is append-only.
+if (text.startsWith("-")) {
+  console.error(`'${text.split(" ")[0]}' looks like a flag, not an entry — only --section exists.`);
+  process.exit(2);
+}
 if (section !== null && !SECTIONS.includes(section)) {
   console.error(`unknown section '${section}' — expected one of: ${SECTIONS.join(", ")}`);
   process.exit(2);

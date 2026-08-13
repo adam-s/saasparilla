@@ -102,10 +102,14 @@ const services = objects.filter((o) => o.kind === "Service");
 const jobs = objects.filter((o) => o.kind === "Job");
 const podSpecOf = (o) => o.spec?.template?.spec ?? {};
 const containersOf = (o) => [...(podSpecOf(o).containers ?? [])];
+// initContainers run the same images and are updated by the same automation,
+// so anything asking "which images does this workload use" must see them.
+// Probes are a different question — an initContainer has none, by design.
+const allContainersOf = (o) => [...containersOf(o), ...(podSpecOf(o).initContainers ?? [])];
 
 // ---------------------------------------------------------------- 2. image pins
 const allContainers = [...workloads, ...jobs].flatMap((o) =>
-  containersOf(o).map((c) => ({ owner: o.metadata.name, ...c })),
+  allContainersOf(o).map((c) => ({ owner: o.metadata.name, ...c })),
 );
 const unpinned = allContainers.filter(
   (c) => !/:[^:/]+$/.test(c.image ?? "") || /:latest$/.test(c.image ?? ""),
@@ -172,6 +176,27 @@ for (const workload of workloads)
   }
 if (probeProblems.length > 0) fail("probes", probeProblems.join("; "));
 else ok("probes", `${workloads.length} workload(s), readiness + liveness on each`);
+
+// ------------------------------------------------- 5b. legacy service links
+// Kubernetes injects a Docker-link variable per Service into every pod in the
+// namespace: a Service named `scrubber` becomes SCRUBBER_PORT=tcp://IP:PORT.
+// The scrubber reads SCRUBBER_PORT as its listen port and crash-looped on
+// "invalid literal for int()". Nothing warns, and which variables appear
+// depends on what else happens to be deployed beside you — so the setting is
+// asserted rather than remembered. Only workloads that carry app config can be
+// bitten, which is exactly the set that must opt out.
+const linked = workloads.filter(
+  (workload) =>
+    podSpecOf(workload).enableServiceLinks !== false &&
+    allContainersOf(workload).some((container) => (container.envFrom ?? []).length > 0),
+);
+if (linked.length > 0)
+  fail(
+    "no legacy service links",
+    `${linked.map((w) => w.metadata.name).join(", ")} take envFrom config but leave ` +
+      "enableServiceLinks on — a Service name can silently shadow a config key",
+  );
+else ok("no legacy service links", `${workloads.length} workload(s) checked`);
 
 // ---------------------------------------------------------------- 6. topics job
 const topicsJob = jobs.find((j) => /topic/.test(j.metadata.name));
@@ -281,6 +306,79 @@ for (const env of clusterEnvs) {
     );
 }
 if (clusterEnvs.length === 0) fail("cluster layer", "no clusters/<env> directory exists");
+
+// ------------------------------------------------- 8. every manifest dir is applied
+// The file-level enumeration one level up: a kustomize directory that no Flux
+// Kustomization points at, and that no other kustomization includes, is a
+// complete set of manifests nothing will ever apply. It renders, it reviews
+// clean, and the cluster never sees it — the exact failure mode check 1
+// catches for files, which is why it is worth catching for directories too.
+const appliedPaths = new Set();
+for (const env of clusterEnvs)
+  for (const file of readdirSync(join(CLUSTERS, env)).filter((f) => /\.ya?ml$/.test(f)))
+    for (const doc of parseAllDocuments(readFileSync(join(CLUSTERS, env, file), "utf8"))) {
+      const value = doc.toJS();
+      if (value?.kind === "Kustomization" && typeof value.spec?.path === "string")
+        appliedPaths.add(resolve(ROOT, value.spec.path.replace(/^\.\//, "")));
+    }
+// A directory included as a `resources:` entry of another kustomization is
+// applied through its parent.
+for (const [where, entries] of listedIn)
+  for (const entry of entries) {
+    const candidate = resolve(ROOT, where, entry);
+    if (existsSync(join(candidate, "kustomization.yaml"))) appliedPaths.add(candidate);
+  }
+const orphaned = kustomizeDirs.filter((dir) => !appliedPaths.has(resolve(dir)));
+if (orphaned.length > 0)
+  fail(
+    "every manifest dir applied",
+    `nothing applies: ${orphaned.map((dir) => relative(ROOT, dir)).join(", ")}`,
+  );
+else ok("every manifest dir applied", `${kustomizeDirs.length} dir(s), each reached by a Kustomization`);
+
+// ------------------------------------------------- 9. image markers ↔ policies
+// The `$imagepolicy` marker is a COMMENT: YAML parsers drop it, no schema sees
+// it, and the controller matches it by string. A typo'd policy name is
+// therefore automation that silently never updates that line — the manifest
+// looks automated, reviews clean, and the cluster stays on the old tag
+// forever. Both directions, as always: every marker names an ImagePolicy that
+// exists, and every ImagePolicy is consumed by some marker (a policy nothing
+// reads is the same bug mirrored: scanning that looks wired up, updating
+// nothing).
+const markerRefs = [];
+for (const dir of kustomizeDirs)
+  for (const file of readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
+    const text = readFileSync(join(dir, file), "utf8");
+    for (const marker of text.matchAll(
+      /\{"\$imagepolicy":\s*"([^":]+):([^":]+?)(?::(tag|name|digest))?"\}/g,
+    ))
+      markerRefs.push({ where: `${relative(ROOT, dir)}/${file}`, ref: `${marker[1]}:${marker[2]}` });
+  }
+const policyNames = new Set();
+for (const env of clusterEnvs)
+  for (const file of readdirSync(join(CLUSTERS, env)).filter((f) => /\.ya?ml$/.test(f)))
+    for (const doc of parseAllDocuments(readFileSync(join(CLUSTERS, env, file), "utf8"))) {
+      const value = doc.toJS();
+      if (value?.kind === "ImagePolicy")
+        policyNames.add(`${value.metadata?.namespace}:${value.metadata?.name}`);
+    }
+const danglingMarkers = markerRefs.filter((m) => !policyNames.has(m.ref));
+const consumed = new Set(markerRefs.map((m) => m.ref));
+const unreadPolicies = [...policyNames].filter((p) => !consumed.has(p));
+if (danglingMarkers.length > 0)
+  fail(
+    "markers ↔ policies",
+    `marker names no ImagePolicy (this line will never be updated): ${danglingMarkers
+      .map((m) => `${m.where} → '${m.ref}'`)
+      .join(", ")}`,
+  );
+if (unreadPolicies.length > 0)
+  fail(
+    "markers ↔ policies",
+    `ImagePolicy consumed by no marker (scans, updates nothing): ${unreadPolicies.join(", ")}`,
+  );
+if (danglingMarkers.length === 0 && unreadPolicies.length === 0)
+  ok("markers ↔ policies", `${markerRefs.length} marker(s) ↔ ${policyNames.size} policies, both ways`);
 
 // ---------------------------------------------------------------- render
 let rendered = null;
