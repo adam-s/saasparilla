@@ -20,8 +20,6 @@ export type BudgetQuery =
     }
   /** Only the offline scripts can measure it; the board says so rather than lying. */
   | { kind: "offline"; measuredBy: string }
-  /** The producing metric does not exist yet; the milestone is named. */
-  | { kind: "pending"; milestone: "M6" }
 
 type BudgetId = Exclude<keyof typeof budgets, "$comment">
 
@@ -100,7 +98,15 @@ export const BUDGET_QUERIES = {
     query: "max_over_time(ingest_lag_seconds[{{range}}])",
     unit: "seconds",
   },
-  "pipeline.event_to_pg.p95_s": { kind: "pending", milestone: "M6" },
+  "pipeline.event_to_pg.p95_s": {
+    kind: "promql",
+    // The scrubber's histogram, not a difference of two clocks at query time:
+    // the journey crosses two processes and a topic, so only the consumer —
+    // holding the relay's received_at header — can measure the whole of it.
+    query:
+      "histogram_quantile(0.95, sum by (le) (rate(pipeline_event_to_pg_seconds_bucket[{{range}}])))",
+    unit: "seconds",
+  },
   "queues.failed.max": {
     kind: "promql",
     // max_over_time like every other `.max` budget: the instant value missed a
@@ -110,7 +116,14 @@ export const BUDGET_QUERIES = {
     query: "max(max_over_time(bullmq_jobs_failed[{{range}}]))",
     unit: "count",
   },
-  "kafka.consumer_lag.max": { kind: "pending", milestone: "M6" },
+  "kafka.consumer_lag.max": {
+    kind: "promql",
+    // max_over_time like every other `.max` budget: a consumer that fell
+    // 5,000 messages behind and caught up between two 15 s refreshes is
+    // exactly the incident this row exists to show.
+    query: "max(max_over_time(kafka_consumer_lag[{{range}}]))",
+    unit: "count",
+  },
   "web.dom_nodes.scale_50_to_5k": {
     kind: "offline",
     measuredBy: "scripts/ui-spec.mjs",

@@ -15,7 +15,7 @@ const BUDGETS = {
   "api.query.warm.p95_ms": 50,
   "web.dom_nodes.scale_50_to_5k": 1.25,
   "pg.pool.waiting.max": 0,
-  "kafka.consumer_lag.max": 1000,
+  "web.script_ms.overview_1k_sessions": 150,
 }
 
 const rowFor = async (id: string): Promise<HTMLElement> => {
@@ -62,15 +62,6 @@ describe("BudgetsBoard", () => {
     expect(within(row).getByText(/ui-spec/)).toBeInTheDocument()
   })
 
-  it("names the milestone for a budget whose metric does not exist yet", async () => {
-    stubProm({ budgets: BUDGETS })
-    renderWithProviders(<BudgetsBoard />)
-
-    const row = await rowFor("kafka.consumer_lag.max")
-    expect(row.dataset.verdict).toBe("pending")
-    expect(within(row).getByText(/arrives in M6/)).toBeInTheDocument()
-  })
-
   it("substitutes EVERY {{range}}, not just the first — three-window queries must parse", async () => {
     // .replace with a string pattern substitutes one occurrence; the
     // error-rate expression carries three windows, and the half-substituted
@@ -100,8 +91,8 @@ describe("BudgetsBoard", () => {
     })
     renderWithProviders(<BudgetsBoard />)
 
-    // 4 budgets, 2 of them measurable here: one passes, one fails. The offline
-    // and pending rows must not be counted either way.
+    // 4 budgets, 2 of them measurable here: one passes, one fails. The two
+    // offline rows must not be counted either way.
     await waitFor(() => expect(screen.getByText(/1 of 2 passing/)).toBeInTheDocument())
     expect(screen.queryByText(/unmeasured/)).not.toBeInTheDocument()
   })

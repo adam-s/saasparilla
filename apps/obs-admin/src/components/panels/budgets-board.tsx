@@ -5,9 +5,12 @@
 //
 // Three non-pass states, deliberately distinct from FAIL:
 //   offline  — only the bench/ui-spec can measure it
-//   pending  — the producing metric arrives in a later milestone
+//   no data  — the query ran and the window holds nothing
 //   no query — a budget exists with no expression: a bug, said out loud
 // Collapsing any of them into "FAIL" would cry wolf; into "PASS" would lie.
+// (A fourth, `pending`, existed while the M6 pipeline metrics did not. Every
+// budget has a real query now, and a branch that can never render is a test
+// that can never fail.)
 import { useQueries } from "@tanstack/react-query"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -20,7 +23,7 @@ import { budgetQuery } from "@/prom/budget-queries"
 import { useBudgets } from "@/prom/hooks"
 import { useObsWindow } from "@/state"
 
-type Verdict = "pass" | "fail" | "offline" | "pending" | "noquery" | "nodata"
+type Verdict = "pass" | "fail" | "offline" | "noquery" | "nodata"
 
 const unitFor = (id: string): Unit => {
   if (id.endsWith("_ms")) return "ms"
@@ -33,7 +36,6 @@ const VERDICT_TEXT: Record<Verdict, string> = {
   pass: "PASS",
   fail: "FAIL",
   offline: "n/a — needs bench run",
-  pending: "n/a — not built yet",
   noquery: "no query — this is a bug",
   nodata: "no data in window",
 }
@@ -71,7 +73,6 @@ export function BudgetsBoard() {
     let verdict: Verdict
     if (spec === undefined) verdict = "noquery"
     else if (spec.kind === "offline") verdict = "offline"
-    else if (spec.kind === "pending") verdict = "pending"
     else if (result?.isPending === true) verdict = "nodata"
     else if (measured === null) verdict = "nodata"
     else verdict = target !== null && measured <= target ? "pass" : "fail"
@@ -79,19 +80,17 @@ export function BudgetsBoard() {
     const note =
       spec?.kind === "offline"
         ? `measured by ${spec.measuredBy}`
-        : spec?.kind === "pending"
-          ? `arrives in ${spec.milestone}`
-          : spec?.kind === "promql"
-            ? (spec.note ?? spec.query.replaceAll("{{range}}", rangeLiteral))
-            : "add an entry to budget-queries.ts"
+        : spec?.kind === "promql"
+          ? (spec.note ?? spec.query.replaceAll("{{range}}", rangeLiteral))
+          : "add an entry to budget-queries.ts"
 
     return { id, target, measured, verdict, note, unit: unitFor(id) }
   })
 
   const measurable = rows.filter((row) => row.verdict === "pass" || row.verdict === "fail")
   const passing = measurable.filter((row) => row.verdict === "pass").length
-  // Only rows that SHOULD have a number and don't — offline and pending
-  // budgets are accounted for elsewhere and are not a gap in coverage.
+  // Only rows that SHOULD have a number and don't — an offline budget is
+  // accounted for by its script and is not a gap in coverage.
   const unmeasured = rows.filter(
     (row) => row.verdict === "nodata" && budgetQuery(row.id)?.kind === "promql",
   ).length

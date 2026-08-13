@@ -11,13 +11,30 @@ target looks like every other one to Prometheus.
 
 from __future__ import annotations
 
-from prometheus_client import REGISTRY, Counter, generate_latest
+from prometheus_client import REGISTRY, Counter, Histogram, generate_latest
 
 redactions_total = Counter(
     "scrubber_redactions",  # prometheus_client appends the _total suffix
     "Secrets replaced with a placeholder, by detector type",
     ["secret_type"],
 )
+
+# Measured from the outbox row's creation — i.e. from the moment the API
+# accepted the event — not from the produce, so the number covers the whole
+# journey the budget names, relay latency included. Only the consumer can
+# observe it: it is the only process present at the end.
+event_to_pg_seconds = Histogram(
+    "pipeline_event_to_pg_seconds",
+    "Seconds from event intake to the row landing in Postgres",
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
+)
+
+
+def observe_journey(seconds: float) -> None:
+    # A clock skew between producer and consumer can make this negative;
+    # dropping it beats recording a journey that finished before it started.
+    if seconds >= 0:
+        event_to_pg_seconds.observe(seconds)
 
 
 def initialize(secret_types: list[str]) -> None:

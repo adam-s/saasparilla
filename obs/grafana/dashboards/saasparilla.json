@@ -1,6 +1,6 @@
 {
   "uid": "saasparilla",
-  "title": "saasparilla · api",
+  "title": "saasparilla \u00b7 api",
   "description": "Provisioned read-only mirror of the hand-built obs-admin sections 1-4 (product/05-obs-admin.md). Edit this file in git; the UI cannot change it.",
   "tags": [
     "saasparilla"
@@ -282,7 +282,7 @@
     {
       "type": "timeseries",
       "title": "BullMQ queues",
-      "description": "failed > 0 anywhere is a red state — the demo script must end at zero.",
+      "description": "failed > 0 anywhere is a red state \u2014 the demo script must end at zero.",
       "gridPos": {
         "h": 7,
         "w": 8,
@@ -314,7 +314,7 @@
     {
       "type": "timeseries",
       "title": "Kafka lag / DLT depth",
-      "description": "Empty until the M6 pipeline exists — no series is the honest state, not zero.",
+      "description": "Live since M6. Both series come from the API's admin client, not from the scrubber: the alarm has to outlive the consumer it watches.",
       "gridPos": {
         "h": 7,
         "w": 8,
@@ -426,7 +426,7 @@
     {
       "type": "timeseries",
       "title": "CPU",
-      "description": "Cores used (user + system). Near 1.0 the event loop's core is saturated — the lag tile breaches next.",
+      "description": "Cores used (user + system). Near 1.0 the event loop's core is saturated \u2014 the lag tile breaches next.",
       "gridPos": {
         "h": 7,
         "w": 5,
@@ -448,7 +448,7 @@
     {
       "type": "timeseries",
       "title": "Ingest",
-      "description": "A rising unrecognized-records line means Claude Code schema drift — re-verify IMPLEMENTATION §2.1.",
+      "description": "A rising unrecognized-records line means Claude Code schema drift \u2014 re-verify IMPLEMENTATION \u00a72.1.",
       "gridPos": {
         "h": 7,
         "w": 5,
@@ -480,7 +480,7 @@
     {
       "type": "timeseries",
       "title": "Events",
-      "description": "deduped/s tracking received/s means a producer is redelivering — idempotency working, and worth knowing about.",
+      "description": "deduped/s tracking received/s means a producer is redelivering \u2014 idempotency working, and worth knowing about.",
       "gridPos": {
         "h": 7,
         "w": 4,
@@ -534,6 +534,33 @@
           "refId": "B",
           "legendFormat": "cold p95",
           "expr": "histogram_quantile(0.95, sum by (le) (rate(query_duration_seconds_bucket{route=\"/query\",outcome=\"cold\"}[5m])))"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Event \u2192 Postgres p95 (the pipeline budget)",
+      "description": "Intake to stored row, timed by the scrubber from the received_at header the relay stamps. Budget pipeline.event_to_pg.p95_s = 5 s.",
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 33
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "p95",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(pipeline_event_to_pg_seconds_bucket[5m])))"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "p50",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(pipeline_event_to_pg_seconds_bucket[5m])))"
         }
       ]
     }

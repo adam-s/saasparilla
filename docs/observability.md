@@ -57,6 +57,7 @@ system-design flex.)
 | `kafka_consumer_lag` | gauge | topic | scrubber keeping up; the pipeline alarm |
 | `dlt_depth` | gauge | — | poison messages parked |
 | `scrubber_redactions_total` | counter | secret_type | the privacy pipeline visibly working (Python service exports its own `/metrics`; Prometheus scrapes both) |
+| `pipeline_event_to_pg_seconds` | histogram | — | intake → row, the whole journey: the scrubber times it from the `received_at` header the relay stamps, because only the consumer is present at the end. Source for `pipeline.event_to_pg.p95_s` |
 | `llm_requests_total` / `llm_tokens_total` | counter | feature | digest/ask cost visibility |
 | `nodejs_eventloop_lag_seconds` + defaults | — | — | prom-client `collectDefaultMetrics` |
 

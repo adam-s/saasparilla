@@ -52,6 +52,7 @@ export const METRIC_CATALOG: CatalogEntry[] = [
   { name: "kafka_consumer_lag", type: "gauge", labels: ["topic"], owner: "api", status: "live" },
   { name: "dlt_depth", type: "gauge", labels: [], owner: "api", status: "live" },
   { name: "scrubber_redactions_total", type: "counter", labels: ["secret_type"], owner: "scrubber", status: "live" },
+  { name: "pipeline_event_to_pg_seconds", type: "histogram", labels: [], owner: "scrubber", status: "live" },
   { name: "llm_requests_total", type: "counter", labels: ["feature"], owner: "api", status: "pending", pendingUntil: "M8" },
   { name: "llm_tokens_total", type: "counter", labels: ["feature"], owner: "api", status: "pending", pendingUntil: "M8" },
   // prom-client's collectDefaultMetrics family; only the one §2 names is listed

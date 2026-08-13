@@ -8,6 +8,7 @@ plain function call in a test instead of a broker fixture.
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -15,7 +16,7 @@ from typing import Any
 import psycopg
 from pydantic import ValidationError
 
-from .metrics import record_redactions
+from .metrics import observe_journey, record_redactions
 from .models import UsageEvent
 from .redact import redact_json
 from .reduce import strip_bodies
@@ -53,7 +54,7 @@ NON_RETRIABLE = (json.JSONDecodeError, ValidationError, UnicodeDecodeError, Valu
 DB_NON_RETRIABLE = (psycopg.errors.DataError, psycopg.errors.IntegrityError)
 
 
-def process(raw: bytes, store: Store) -> Outcome:
+def process(raw: bytes, store: Store, received_at_ms: int | None = None) -> Outcome:
     """Inspect, then store. Never the other way round — that ordering is the
     entire reason this service sits between the topic and the database."""
     try:
@@ -83,6 +84,11 @@ def process(raw: bytes, store: Store) -> Outcome:
     # replaced in stored data", and a retry that never lands must not inflate
     # it. A duplicate is counted too — the redaction did run on this delivery.
     record_redactions(counts)
+    # Only a row that was actually written: a duplicate's "journey" ended on
+    # an earlier delivery, and timing it again would report the age of the
+    # redelivery as pipeline latency.
+    if stored and received_at_ms is not None:
+        observe_journey(time.time() - received_at_ms / 1000)
     return Outcome(
         Verdict.STORED if stored else Verdict.DUPLICATE,
         insert_id=event.insert_id,

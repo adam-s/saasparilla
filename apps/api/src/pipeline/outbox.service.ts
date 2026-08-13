@@ -18,6 +18,7 @@ interface OutboxRow {
   topic: string;
   msg_key: string;
   payload: EventInput;
+  created_at: Date;
 }
 
 @Injectable()
@@ -75,7 +76,7 @@ export class OutboxService {
       // `for update skip locked` is what makes a second relay process safe:
       // it takes the next unclaimed rows instead of blocking or double-sending.
       const rows = await client.query<OutboxRow>(
-        `select id, topic, msg_key, payload
+        `select id, topic, msg_key, payload, created_at
            from outbox
           where published_at is null
           order by id
@@ -100,7 +101,14 @@ export class OutboxService {
           group.map((row) => ({
             key: row.msg_key,
             value: JSON.stringify(row.payload),
-            headers: { insert_id: row.payload.insertId, outbox_id: String(row.id) },
+            headers: {
+              insert_id: row.payload.insertId,
+              outbox_id: String(row.id),
+              // When the API accepted the event. The consumer is the only
+              // process present at the END of the journey, so it is the only
+              // one that can measure the whole of it — but it needs this.
+              received_at: String(row.created_at.getTime()),
+            },
           })),
         );
       }

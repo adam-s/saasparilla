@@ -20,6 +20,10 @@ stack and waits for every target to come back up. This is
 ## 1. Stack + targets
 
 - `pnpm obs:status` — bring up with `pnpm obs:up` if down.
+- After EDITING `obs/prometheus/prometheus.yml`, restart the stack
+  (`pnpm obs:down && pnpm obs:up`). It is a single-file bind mount, so an
+  editor that rewrites the file leaves the container on the old inode and
+  `POST /-/reload` re-reads the stale copy — a new job silently never appears.
 - Every Prometheus target healthy:
   ```
   curl -s localhost:9090/api/v1/targets | node -e "

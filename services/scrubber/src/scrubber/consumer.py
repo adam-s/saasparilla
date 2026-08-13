@@ -20,6 +20,22 @@ from .store import Store
 log = logging.getLogger("scrubber")
 
 
+def received_at_ms(message: Message) -> int | None:
+    """The API's intake time, off the `received_at` header.
+
+    Absent (a message produced by hand, or by an older API) means the journey
+    has no known start, and an unmeasurable journey is left unmeasured rather
+    than timed from the consume.
+    """
+    for key, value in message.headers() or []:
+        if key == "received_at":
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 class ScrubberConsumer:
     def __init__(self, config: Config, store: Store | None = None) -> None:
         self.config = config
@@ -75,7 +91,7 @@ class ScrubberConsumer:
     def handle(self, message: Message) -> Outcome:
         """One message, counters included — the loop below only decides what to
         do with the offset, so this is the part a test can drive."""
-        outcome = process(message.value(), self.store)
+        outcome = process(message.value(), self.store, received_at_ms(message))
         if outcome.verdict is Verdict.DEAD_LETTER:
             self.dead_letter(message, outcome.error or "unclassified")
         elif outcome.verdict is not Verdict.RETRY:

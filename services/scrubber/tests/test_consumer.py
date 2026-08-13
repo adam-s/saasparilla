@@ -8,18 +8,31 @@ drills cannot see: which counter moves, and what a dead letter carries.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import psycopg
 
 from scrubber.config import Config
 from scrubber.consumer import ScrubberConsumer
+from scrubber.metrics import event_to_pg_seconds
 from scrubber.pipeline import Verdict
 
 
 class FakeMessage:
-    def __init__(self, value: bytes, key: bytes = b"k", partition: int = 2, offset: int = 41):
+    def __init__(
+        self,
+        value: bytes,
+        key: bytes = b"k",
+        partition: int = 2,
+        offset: int = 41,
+        headers: list[tuple[str, bytes]] | None = None,
+    ):
         self._value, self._key, self._partition, self._offset = value, key, partition, offset
+        self._headers = headers
+
+    def headers(self) -> list[tuple[str, bytes]] | None:
+        return self._headers
 
     def value(self) -> bytes:
         return self._value
@@ -115,3 +128,36 @@ def test_a_retriable_failure_counts_as_neither_and_is_not_dead_lettered() -> Non
     assert consumer.handle(FakeMessage(GOOD)).verdict is Verdict.RETRY
     assert (consumer.processed, consumer.dead_lettered) == (0, 0)
     assert producer.produced == [], "a database outage must not fill the DLT"
+
+
+def histogram_count() -> float:
+    for metric in event_to_pg_seconds.collect():
+        for sample in metric.samples:
+            if sample.name.endswith("_count"):
+                return sample.value
+    return 0.0
+
+
+def test_the_journey_is_timed_from_the_received_at_header() -> None:
+    consumer, _ = build(FakeStore())
+    before = histogram_count()
+    consumer.handle(
+        FakeMessage(GOOD, headers=[("received_at", str(int(time.time() * 1000) - 250).encode())])
+    )
+    assert histogram_count() == before + 1
+
+
+def test_a_message_without_the_header_is_left_unmeasured() -> None:
+    # Timing it from the consume would report a journey that started when it
+    # ended — a p95 of ~0 for a pipeline nobody measured.
+    consumer, _ = build(FakeStore())
+    before = histogram_count()
+    consumer.handle(FakeMessage(GOOD, headers=None))
+    assert histogram_count() == before
+
+
+def test_a_garbled_header_is_left_unmeasured() -> None:
+    consumer, _ = build(FakeStore())
+    before = histogram_count()
+    consumer.handle(FakeMessage(GOOD, headers=[("received_at", b"not-a-number")]))
+    assert histogram_count() == before
