@@ -93,8 +93,10 @@ describe("the containment guard", () => {
   });
 
   it("sees a real DST shift as a short and a long day", () => {
-    // The invariant alphadidactic states: local times stay put while the UTC
-    // bounds move. Asserted as day LENGTH, which is the same fact and cheaper.
+    // The invariant the postmortem cited in time.ts states: local times stay
+    // put while the UTC bounds move. Asserted as day LENGTH — same fact,
+    // cheaper. (Named there, not here: privacy-grep bars real project names
+    // from test files outright, with no carve-out for comments.)
     const spring = startOfCalendarDay("2026-03-09", "America/New_York").getTime() -
       startOfCalendarDay("2026-03-08", "America/New_York").getTime();
     const autumn = startOfCalendarDay("2026-11-02", "America/New_York").getTime() -

@@ -38,12 +38,12 @@ const SESSION = "00000000-0000-4000-8000-00000000aa01";
 // Content the model must never see. Both are real egress risks: a session title
 // is user prose, a tool_call file_path is a filesystem path.
 const SECRET_TITLE = "SECRET-SESSION-TITLE-refactor-the-billing-code";
-const SECRET_PATH = "/Users/demo/Projects/goldseam/src/secret-file.ts";
+const SECRET_PATH = "/Users/demo/Projects/driftwood/src/secret-file.ts";
 
 async function seed(db: Pool): Promise<void> {
   await db.query(
     `insert into projects (id, path, name)
-     values ('p-ask', 'Users.demo.Projects.goldseam', 'goldseam')`,
+     values ('p-ask', 'Users.demo.Projects.driftwood', 'driftwood')`,
   );
   await db.query(
     `insert into sessions (id, project_id, title, model, git_branch, started_at, ended_at,

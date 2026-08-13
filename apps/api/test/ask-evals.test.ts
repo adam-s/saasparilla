@@ -50,26 +50,26 @@ const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStar
 
 // The fixture week is 2026-05-04 … 2026-05-10 (a Monday week, so `week`
 // bucketing lands on the 4th). Numbers are chosen so every eval's evidence is
-// a value only the right query produces: 6400 tokens is goldseam's week and no
+// a value only the right query produces: 6400 tokens is driftwood's week and no
 // other subtotal, 0.25 is 2 errors in 8 calls and not a rounding of anything
 // else, 4 is the main-branch session count.
 async function seed(db: Pool): Promise<void> {
   await db.query(
     `insert into projects (id, path, name) values
-       ('p-goldseam', 'Users.demo.Projects.goldseam', 'goldseam'),
+       ('p-driftwood', 'Users.demo.Projects.driftwood', 'driftwood'),
        ('p-quiet',    'Users.demo.Projects.quiet',    'quiet')`,
   );
   // n, project, startedAt, model, branch, shape, input, output, cost, turns
   const sessions: [number, string, string, string, string, string, number, number, number, number][] =
     [
-      [1, "p-goldseam", "2026-05-04T10:00:00Z", "claude-opus-5", "main", "explore-heavy", 1000, 500, 1.5, 6],
-      [2, "p-goldseam", "2026-05-05T10:00:00Z", "claude-opus-5", "main", "explore-heavy", 2000, 700, 2.5, 8],
-      [3, "p-goldseam", "2026-05-06T10:00:00Z", "claude-sonnet-5", "feature/ask", "one-shot", 1500, 300, 1.0, 2],
+      [1, "p-driftwood", "2026-05-04T10:00:00Z", "claude-opus-5", "main", "explore-heavy", 1000, 500, 1.5, 6],
+      [2, "p-driftwood", "2026-05-05T10:00:00Z", "claude-opus-5", "main", "explore-heavy", 2000, 700, 2.5, 8],
+      [3, "p-driftwood", "2026-05-06T10:00:00Z", "claude-sonnet-5", "feature/ask", "one-shot", 1500, 300, 1.0, 2],
       [4, "p-quiet", "2026-05-07T10:00:00Z", "claude-sonnet-5", "main", "one-shot", 100, 50, 0.25, 1],
-      [6, "p-goldseam", "2026-05-08T10:00:00Z", "claude-opus-5", "main", "explore-heavy", 300, 100, 0.3, 3],
+      [6, "p-driftwood", "2026-05-08T10:00:00Z", "claude-opus-5", "main", "explore-heavy", 300, 100, 0.3, 3],
       // Later in May, so the week-by-week case has a second bucket — and so the
       // week-scoped cases have something they must EXCLUDE.
-      [5, "p-goldseam", "2026-05-20T10:00:00Z", "claude-opus-5", "main", "delegation-heavy", 800, 200, 0.75, 4],
+      [5, "p-driftwood", "2026-05-20T10:00:00Z", "claude-opus-5", "main", "delegation-heavy", 800, 200, 0.75, 4],
     ];
   for (const [n, project, startedAt, model, branch, shape, input, output, cost, turns] of sessions)
     await db.query(

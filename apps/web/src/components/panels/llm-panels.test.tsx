@@ -62,9 +62,9 @@ describe("AskPanel", () => {
     stubApi({
       "/ask": {
         body: {
-          answer: "goldseam: ~$41.20 of an estimated $63.05 total in July.",
+          answer: "driftwood: ~$41.20 of an estimated $63.05 total in July.",
           query: { metrics: ["m.cost"], groupBy: "project" },
-          rows: [{ group: "goldseam", "m.cost": 41.2 }],
+          rows: [{ group: "driftwood", "m.cost": 41.2 }],
         },
       },
     })
@@ -74,11 +74,11 @@ describe("AskPanel", () => {
     await user.type(screen.getByLabelText("Ask about your usage"), "which project cost the most?")
     await user.click(screen.getByRole("button", { name: "Ask" }))
 
-    expect(await screen.findByText(/goldseam: ~\$41.20/)).toBeInTheDocument()
+    expect(await screen.findByText(/driftwood: ~\$41.20/)).toBeInTheDocument()
     // Show-your-work is a product requirement, not a debug affordance.
     await user.click(screen.getByRole("button", { name: /How this was answered/ }))
     expect(await screen.findByText(/"groupBy": "project"/)).toBeInTheDocument()
-    expect(screen.getByRole("cell", { name: "goldseam" })).toBeInTheDocument()
+    expect(screen.getByRole("cell", { name: "driftwood" })).toBeInTheDocument()
   })
 
   it("repeats a 422's wording verbatim rather than inventing its own", async () => {

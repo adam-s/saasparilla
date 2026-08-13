@@ -41,7 +41,7 @@ const SESSION = "00000000-0000-4000-8000-00000000cc01";
 async function seed(db: Pool): Promise<void> {
   await db.query(
     `insert into projects (id, path, name)
-     values ('p-mcp', 'Users.demo.Projects.goldseam', 'goldseam')`,
+     values ('p-mcp', 'Users.demo.Projects.driftwood', 'driftwood')`,
   );
   await db.query(
     `insert into sessions (id, project_id, title, model, git_branch, started_at, ended_at,

@@ -24,8 +24,8 @@ ingest-sweep
 IngestProcessor logged: swept fixtures, 224 sessions upserted
 
 ## real-data ingest (2801 files, was 1678)
-> api@0.1.0 ingest /Users/adamsohn/Projects/saasparilla/apps/api
-ingest /Users/adamsohn/.claude/projects: 1 sessions from 1/2801 files in 0.6s
+> api@0.1.0 ingest <repo>/apps/api
+ingest <home>/.claude/projects: 1 sessions from 1/2801 files in 0.6s
 
 ## sidechain attribution — 0 before the fix
 sessions=1902

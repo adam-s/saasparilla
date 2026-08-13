@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "pnpm@10.34.5",
   "scripts": {
-    "check": "pnpm -r typecheck && pnpm -r lint && pnpm -r test && pnpm scrubber:check && pnpm pipeline:check && pnpm connector:check && pnpm --filter web build && pnpm --filter obs-admin build && pnpm metric-ids && pnpm scripts:syntax",
+    "check": "pnpm -r typecheck && pnpm -r lint && pnpm -r test && pnpm scrubber:check && pnpm pipeline:check && pnpm connector:check && pnpm --filter web build && pnpm --filter obs-admin build && pnpm metric-ids && pnpm privacy && pnpm scripts:syntax",
     "scrubber": "cd services/scrubber && uv run --quiet python -m scrubber",
     "scrubber:check": "cd services/scrubber && uv run --quiet pytest -q && uv run --quiet ruff check . && uv run --quiet ruff format --check .",
     "pipeline:drills": "node scripts/pipeline-drills.mjs",
@@ -28,7 +28,9 @@
     "pipeline:check": "cd pipeline && uv run --quiet pytest -q && uv run --quiet ruff check . && uv run --quiet ruff format --check .",
     "elt:setup": "node scripts/airbyte-setup.mjs",
     "elt:acceptance": "node scripts/elt-acceptance.mjs",
-    "connector:check": "cd connectors/source-saasparilla && uv run --quiet pytest -q && uv run --quiet ruff check . && uv run --quiet ruff format --check ."
+    "connector:check": "cd connectors/source-saasparilla && uv run --quiet pytest -q && uv run --quiet ruff check . && uv run --quiet ruff format --check .",
+    "privacy": "node scripts/privacy-grep.mjs",
+    "privacy:history": "node scripts/privacy-grep.mjs --history"
   },
   "pnpm": {
     "//": "The Kafka client is a librdkafka binding; without its install script there is no addon to load.",

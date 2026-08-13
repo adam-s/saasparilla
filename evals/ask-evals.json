@@ -29,7 +29,7 @@
         "timeDimension": { "granularity": null, "start": "2026-05-01", "end": "2026-05-31" },
         "filters": []
       },
-      "expect": { "rows": 2, "answerEvidence": ["goldseam", "quiet"] }
+      "expect": { "rows": 2, "answerEvidence": ["driftwood", "quiet"] }
     },
     {
       "id": "sessions-per-day",
@@ -44,13 +44,13 @@
     },
     {
       "id": "tokens-for-one-project",
-      "question": "how many tokens did goldseam use last week?",
+      "question": "how many tokens did driftwood use last week?",
       "query": {
         "metrics": ["tokens.total"],
         "groupBy": null,
         "timeDimension": { "granularity": null, "start": "2026-05-04", "end": "2026-05-10" },
         "filters": [
-          { "field": "project.path", "op": "EQ", "value": "Users.demo.Projects.goldseam" }
+          { "field": "project.path", "op": "EQ", "value": "Users.demo.Projects.driftwood" }
         ]
       },
       "expect": { "rows": 1, "answerEvidence": ["6400"] }
