@@ -31,7 +31,7 @@ apps/obs-admin (our hand-built dashboard) ──reads──> prometheus HTTP API
 - This is the interview answer for "how do you add observability without
   coupling": pull-based scrape + a metrics endpoint is the whole contract.
 
-## 2. Metrics catalog (`apps/api/src/common/metrics.ts`, prom-client)
+## 2. Metrics catalog (`apps/api/src/common/metrics/`, prom-client)
 
 Direct `prom-client` for v1 — a registry we fully understand beats an
 auto-instrumentation layer we can't explain. (Scale-up path to name: the
@@ -95,7 +95,7 @@ orchestrate. Labels make before/after optimization comparable:
 | `scripts/snapshot.mjs` | report | frontend | Playwright screenshots of both apps in seeded states (empty / 50 / 5k sessions) × (narrow, wide) → `.snapshots/<label>/` + summary JSON |
 | `scripts/perf-profile.mjs` | report | frontend | CDP profiling of dashboard at 1/10/100/1000 sessions: ScriptDuration, LayoutCount, RecalcStyleCount, DOM nodes, top hot functions → `.perf/<label>/results.json` |
 | `scripts/api-bench.mjs` | report | backend | autocannon runs against seeded API: /query cold vs warm cache, /events firehose; latency histograms → `.perf/<label>/api.json` |
-| `scripts/ui-spec.mjs` | **assert** | frontend | budgets: DOM nodes must NOT scale with session count beyond pagination (≤1.25× from 50→5k — hnswered's rule), loading/error/empty states render, zero console errors |
+| `scripts/ui-spec.mjs` | **assert** | frontend | budgets: DOM nodes must NOT scale with session count beyond pagination (≤1.25× from 50→5k — hnswered's rule), loading/error/empty states render, zero console errors, sidebar geometry under a fully-expanded tree + collapsed icon rail (ui.md §Rendered-page invariants) |
 | `scripts/stress.mjs` | **assert** | backend + system | the fan-out test: N workers hammer /query while the scanner ingests and Kafka consumes — asserts §5 budgets from `/metrics` deltas (event-loop lag, pool waiting, error rate, dedup correctness under concurrency) |
 
 All runnable against local compose AND inside CI (same containers — see

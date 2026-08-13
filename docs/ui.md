@@ -166,6 +166,66 @@ counts only once it has been seen red** — the first per-route check passed
 five dead panels, and its replacement's wait was vacuous until proven
 against a deliberately hung API.
 
+## Rendered-page invariants — how visual bugs stay impossible (M5)
+
+M5's five review rounds all failed on the RENDERED page, never in a unit
+test: the sidebar shipped rows 24 px wide and its primary nav 1,424 px
+off-screen while every web test was green. The lesson generalizes: **the
+DOM is the product; a test that never renders real layout verifies a
+different program.** These invariants apply to every component, existing
+or new — derive the check from the invariant instead of waiting for the
+bug. Numbers below are the M5 instances, kept so the stakes stay concrete.
+
+1. **Containment.** Nothing paints past its container: for every LEAF
+   element, `box.right ≤ container.right` (the 66 px icon rail leaked
+   tree rows, then footer text). A check claiming "nothing overflows"
+   scans every leaf — scoping it to one element class is how the footer
+   leak survived a passing check.
+2. **Text survives.** Every text node fits or truncates *with ellipsis*,
+   keeping its full value reachable (tooltip/`title`). The datum a row
+   exists to show (a count, a status) is `shrink-0` — never what flex
+   sacrifices ("576" once rendered 6 px wide; one count reached 0 px).
+3. **Bounded growth.** Anything data-fed states its bound at 10× today's
+   data: lists paginate/virtualize, labels truncate — and nesting never
+   compounds an unbounded inset (one indent per level × real 6-deep paths
+   spent 198 of 256 px on whitespace; cap the physical inset and let a
+   1 px guide line carry depth).
+4. **Chrome stays put.** Primary navigation and page-level controls never
+   share a scroll container with unbounded content (expanding the tree
+   scrolled Overview/Sessions 1,424 px above the viewport).
+5. **A number never contradicts its verdict.** Formatting must not round
+   a failing value into its passing target — "target 0% · current 0% ·
+   FAIL" shipped because 4e-7 rounded to 0%; below representable
+   precision print "<0.001%", never 0.
+6. **Absence is shown, never dropped.** An unmeasured value is a visible
+   state ("n/a", "no data", "· N unmeasured"), never removed from a
+   denominator — "5 of 5 passing" once meant three budgets checked by
+   nobody.
+7. **One fact, one source.** A value rendered twice derives from one
+   exported expression/module, with a test binding every consumer —
+   `api.error_rate_5xx` had three consumers and shipped meaning two
+   different things on one page.
+
+Verifier discipline, or the invariants are decoration:
+
+- **Geometry is measured** (`getBoundingClientRect` vs container and
+  viewport). Playwright's `isVisible()` returned `true` for the link
+  1,424 px off-screen — "attached and not hidden" is not "on screen".
+- **Positive preconditions.** Every browser check asserts ≥N elements
+  found before judging them — otherwise it passes against a dead API's
+  error page, an empty query, or `Math.max()` of an empty list.
+- **Every state renders and gets measured**: loading / error / empty /
+  DENSE (10× data is the fixture, not the demo set) / collapsed / narrow
+  / both themes / keyboard. Each `data-state` variant a component carries
+  is a state to measure.
+- **Replacing a design-system component with a primitive starts by
+  diffing the component's source** — its classes ARE behavior.
+  `group-data-[collapsible=icon]:hidden` *was* collapsed mode; the plain
+  `<ul>` that dropped it re-rendered the whole tree into the icon rail.
+- **Seen red or it doesn't count** (the M4 rule, still the law): revert
+  the fix or break the thing, watch the new check fail, restore. All five
+  sidebar assertions and both board-format tests went red before merge.
+
 ## Tripwires hit while building M4 (each cost a real debugging round)
 
 - **A gated TanStack query (`enabled: false`) reports "pending" forever.**

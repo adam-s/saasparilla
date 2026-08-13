@@ -1,6 +1,6 @@
 ---
 name: stress-test
-description: Load-test the API with stress.mjs scenarios (read-heavy, ingest-heavy, mixed, rate-limit-storm), snapshot /metrics before and after, and write a findings report naming any failing budget. Use for stress testing, load testing, soak checks, or verifying perf budgets under concurrency.
+description: Load-test the API with stress.mjs scenarios (read-heavy, cold-heavy, ingest-heavy, mixed, rate-limit-storm), snapshot /metrics before and after, and write a findings report naming any failing budget. Use for stress testing, load testing, soak checks, or verifying perf budgets under concurrency.
 ---
 
 # stress-test — orchestrate the asserting backend layer
@@ -24,8 +24,9 @@ Confirm `curl -s localhost:3001/metrics` answers before running anything.
 1. Raw snapshot before:
    `mkdir -p .perf/<label> && curl -s localhost:3001/metrics > .perf/<label>/metrics-before.prom`
 2. `node scripts/stress.mjs --scenario all --duration 8 --label <label>`
-   — scenarios: `read-heavy`, `ingest-heavy`, `mixed`, `rate-limit-storm`;
-   isolate one with `--scenario <name>`. Structured results land in
+   — scenarios: `read-heavy`, `cold-heavy` (fresh:true — cache-busting by
+   varying bodies was 98.8% Redis hits), `ingest-heavy`, `mixed`,
+   `rate-limit-storm`; isolate one with `--scenario <name>`. Results in
    `.perf/<label>/stress.json`.
 3. Raw snapshot after: `curl -s localhost:3001/metrics > .perf/<label>/metrics-after.prom`
 4. Note the exit code — 1 means a budget breached; the report must name it.

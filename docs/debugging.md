@@ -2,9 +2,11 @@
 
 **Status: design only — nothing below is built yet.** The three
 implementations this file names (`packages/core/src/debug.ts`,
-`services/scrubber/src/debug.py`, `apps/web/src/debug.ts`) do not exist;
-they land with their milestones (core/web M5, scrubber M6). Until then,
-treat every path and env var here as a spec, not a fact.
+`services/scrubber/src/debug.py`, `apps/web/src/debug.ts`) do not exist.
+This file once projected core/web for M5; M5 closed without them (the
+runbook's M5 row never included them — DECISIONS 2026-08-13), so all
+three now target M6 alongside the scrubber. Until then, treat every path
+and env var here as a spec, not a fact.
 
 Ported from goldseam's proven pattern
 (`~/Projects/goldseam/.agents/reference/debug-tracing.md`): built-in,

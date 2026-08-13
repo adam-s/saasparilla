@@ -2,10 +2,9 @@
 
 ## Current milestone
 
-**M5 PASSED** (2026-08-12) — obs stack, budgets board, stress.mjs, skills;
-five review rounds, four found real measurement defects. **M6 next**:
-Kafka + Python scrubber, the redaction test, catalog pending→live. Update
-this pointer at every transition; it is the resume anchor after compaction.
+**M5 PASSED** (2026-08-12). **M6 next**: Kafka + Python scrubber, the
+redaction test, catalog pending→live. Update this pointer at every
+transition; it is the resume anchor after compaction.
 
 ## Session ritual (after every resume/compaction, before new work)
 
@@ -24,7 +23,9 @@ this pointer at every transition; it is the resume anchor after compaction.
   code, or log `## Blocked` in docs/product/DECISIONS.md and move on.
 - One T-task at a time: implement → verify → commit → next.
 - Milestone end: spawn a fresh-context Opus 5 subagent to adversarially
-  review the diff against the gate list BEFORE flipping the gate.
+  review the diff against the gate list BEFORE flipping the gate. Refresh
+  `gates/<id>.txt` from runs at HEAD as the LAST step before spawning it —
+  stale evidence alone blocked M5's fourth review.
 
 ## Decision protocol (never stop to ask)
 
@@ -32,8 +33,8 @@ this pointer at every transition; it is the resume anchor after compaction.
    study tracks.
 2. Still open → smallest reasonable option (boring > clever, shadcn/Nest/
    TanStack default > custom, less code > more).
-3. Append one line to docs/product/DECISIONS.md:
-   `- YYYY-MM-DD M<n>: <decision> — <reason>.`
+3. Append one line to docs/product/DECISIONS.md, in the main log ABOVE
+   `## Conflicts` — `>>` appends into the last section and misfiles it.
 4. Continue. No TODO questions in code.
 
 ## Scratch state
@@ -49,52 +50,51 @@ this pointer at every transition; it is the resume anchor after compaction.
 - `git push`, remotes, history rewrites; paid API calls (claude-cli
   plan-billed is the sanctioned LLM path, ≤10 live calls in M8).
 - `node tools/install-hooks.ts --write` against the LIVE
-  `~/.claude/settings.json` — temp copies only. The builder IS a Claude
-  Code session; a live HTTP hook poisons every later build action.
-- Committing anything derived from real transcripts (fixtures are
-  synthetic; privacy grep is the tripwire).
+  `~/.claude/settings.json` — temp copies only (a live hook poisons builds).
+- Committing anything derived from real transcripts (privacy grep).
 - Editing docs/product/* except DECISIONS.md.
 
 ## Efficiency rules (M3–M5 retros — the loops that cost real time)
 
-- Test isolation is step zero, not a fix: fresh DB + own flushed Redis
-  logical db BEFORE the first e2e (shared state cost ~15 rounds in M3).
-- All fixture rows go in the seed; each test reads its own window;
-  mid-test inserts clean up in `finally` — cleanup placed after an
-  assertion poisons the suite at first failure.
-- A gate saying "every X" gets a test that ENUMERATES X from the source
-  of truth — hand-listed inventories missed members in M3 and M4.
-- Live smoke: assert the port serves a HEAD build (stale servers bit M3
-  AND M4); after a load test, restart before probing error paths. A hung
-  port is often a stopped Docker daemon — `docker info` before debugging;
-  servers run via run_in_background, never nohup + sleep chains.
-- Two scenarios that must differ but print identical numbers: one is
-  measuring the wrong thing — the "cold" bench passed ?fresh=1, a param
-  /query ignores, and timed the cache. Read the handler before the bench.
-- Hand-parsed connection URLs drop components silently; unit-test every
-  part — BullMQ config kept REDIS_URL's host+port, lost its logical db,
-  and every test suite's jobs landed in the dev queue (M5).
+- Test isolation is step zero: fresh DB + own flushed Redis logical db
+  BEFORE the first e2e (~15 rounds in M3). Fixture rows live in the seed;
+  mid-test inserts clean up in `finally`, never after an assertion.
+- A check saying "every X" ENUMERATES X from the source of truth — hand
+  lists missed members in M3, M4, and twice in M5 (a "nothing overflows"
+  check scanning one element class; a test scoped to exports that passed).
+- An invariant fix greps every CONSUMER of the identifier first —
+  api.error_rate_5xx had three; one-per-round cost two extra reviews (M5).
+- Live smoke: the port must serve a HEAD build (M3, M4); after a load
+  test, restart before probing error paths. A hung port is often a stopped
+  Docker daemon — `docker info` first; servers via run_in_background.
+- A probe counts only after ONE sampled response is verified 2xx and the
+  handler/cache is read: the cold bench timed the cache in M3 AND M5; a
+  132k-request lag probe was 100% validation errors and measured nothing.
+- Exit codes die in pipes — use `${PIPESTATUS[0]}` or redirect to a file;
+  a 22/23 FAIL printed "exit: 0" through `| tee | tail` (M5).
+- Hand-parsed connection URLs drop parts silently; unit-test every part
+  (BullMQ kept host+port, lost the logical db — M5).
+- Verifiers mirror the app's semantics; core's are imported, never
+  re-derived — ui-spec's UTC window vs the web's local dates faked a
+  product bug (M5); the web's re-derived leaf-only blanked interiors (M4).
+- Scratch verifiers import the module or read the rendered page — never
+  regex-parse source: two false alarms (quote style, concatenation) in M5.
 - Prefer Edit/Write over shell/python rewrites: external edits re-inject
   whole files into context (pure token cost).
 - Derive expectations from fixtures in code — hand-computing was wrong twice.
-- A new check counts only once you have SEEN it red: break the thing and
-  watch it fail — two M4 checks passed vacuously until proven.
-- Never loosen an assertion in the commit that changes what it asserts —
-  an exact-match test regexed down hid a copy drift the same hour.
+- A new check counts only once you have SEEN it red — break the thing or
+  revert the fix and watch it fail (vacuous passes in M4 and M5).
+- Never loosen an assertion in the commit that changes what it asserts.
 - Anything rewritten during review gets a test pinning its semantics in
-  the same commit: the freshness line shipped wrong twice, untested twice.
-- Semantics core already defines are imported, never re-derived — the
-  web reinvented leaf-only as EQ and blanked every interior node.
-- Before spawning the milestone reviewer: every check the acceptance
-  block NAMES (a grep, a budget, a script) exists as runnable code — two
-  spec-named tripwires simply didn't exist in M4.
+  the same commit — applied unevenly in M5 until a reviewer caught it.
 - Quoted spec copy is pasted and asserted verbatim, never paraphrased.
-- Layout-dependent behavior (virtualization, scroll, sizes) is asserted
-  in the browser verifier — jsdom has no layout; stubbing it wastes rounds.
+- Layout truth lives in the real browser (jsdom has none): UI work follows
+  docs/ui.md §Rendered-page invariants — geometry measured, positive
+  preconditions, every state, seen red. All five M5 review rounds failed
+  on the rendered page; zero in unit tests.
 
 ## Cadence
 
 - Commit before every risky step; conventional messages + the co-author
   line. Milestone commits list the gates passed.
-- Append one line per work session to docs/product/BUILDLOG.md
-  (date, milestone, what changed, gate status, token cost if known).
+- One BUILDLOG line per work session (date, milestone, change, gates).

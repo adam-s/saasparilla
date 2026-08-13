@@ -53,9 +53,14 @@ curl -s localhost:3001/metrics | grep -o 'route="[^"]*"' | sort -u
 - Live diff: for each id in `perf/budgets.json`, run its PromQL from
   `budget-queries.ts` directly —
   `curl -sG localhost:9090/api/v1/query --data-urlencode "query=<expr>"` —
-  compute pass/fail against the budget value, then compare with the board
-  at `http://localhost:5174`: the header "N of M passing" must match your
-  count. `web.*` rows are "n/a — needs bench run", not failures.
+  substituting EVERY `{{range}}` with the window (e.g. `1h`; a
+  half-substituted query is a Prometheus parse error rendered as "no
+  data"). Compute pass/fail against the budget value, then compare with
+  the board at `http://localhost:5174`: the header "N of M passing"
+  (plus "· N unmeasured" when a promql row has no data) must match your
+  count. `web.*` rows are "n/a — needs bench run", not failures. Don't
+  regex-parse the queries out of the source — import the module or read
+  the page; regex extraction raised two false alarms in M5.
 
 ## Report
 

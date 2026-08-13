@@ -47,10 +47,12 @@ works but can't be re-derived at a whiteboard has failed its purpose.
 
 ## Commands
 
-- `pnpm check` — typecheck + all tests + web & obs-admin builds +
-  metric-id grep, from the root. Run before ending any task.
+- `pnpm check` — typecheck + lint + all tests + web & obs-admin builds +
+  metric-id grep + verifier-script syntax, from the root. Run before
+  ending any task.
 - `pnpm ui-spec` — the browser verifier, from the root only. Needs the API
-  on :3001 built from HEAD with `RATE_LIMIT_PER_MIN` raised, and
+  on :3001 built from HEAD with `RATE_LIMIT_PER_MIN=10000000` (a smaller
+  raise let a stress run measure the limiter), and
   `pnpm --filter web preview --port 4173` (never the dev server).
 - `docker compose up -d` — Postgres + Redis. `pnpm obs:up` — Prometheus +
   Grafana (own compose project; the app must never need it).
@@ -59,6 +61,9 @@ works but can't be re-derived at a whiteboard has failed its purpose.
 ## Conventions
 
 - Strict TypeScript; no `any` without a stated reason.
+- UI work follows [docs/ui.md](docs/ui.md) — the §Rendered-page invariants
+  are part of "done": geometry asserted in the real browser, every state
+  measured, each new check seen red once.
 - Before adding or bumping any dependency, look up its current LTS/stable
   version (`npm view <pkg> dist-tags`, official release notes) — never pin
   from memory. Runtimes (Node, Postgres, Redis) track their latest LTS.

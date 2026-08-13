@@ -3,7 +3,9 @@
 Append-only. One line per decision made under the
 [07-agent-runbook.md](07-agent-runbook.md) protocol, newest last. Sections
 `## Conflicts`, `## Spec issues`, `## Blocked`, `## Awaiting maintainer`
-are created on first use.
+are created on first use. New entries go in the MAIN log, above
+`## Conflicts` — a bare `>>` appends into the last section and misfiles
+the entry as a maintainer to-do (it happened; a reviewer caught it).
 
 Format: `- YYYY-MM-DD M<milestone>: <decision> — <one-line reason>.`
 
@@ -99,6 +101,9 @@ Format: `- YYYY-MM-DD M<milestone>: <decision> — <one-line reason>.`
 - 2026-08-12 M5 review 4: the p95 service tile uses STATIC thresholds and names no budget — 05 §1's "from budgets where one exists, else static", and none exists for a blended all-route p95. It had borrowed api.query.cold.p95_ms, measuring 0.96 ms against that budget row's 9.87 ms: the same id showing two numbers a tenfold apart on one page. A queries.test.ts case now fails any tile that names a budget without sharing a metric with it.
 - 2026-08-12 M5 review 4: the budgets board header appends "N unmeasured" — a promql budget returning no series is a gap in coverage, not a pass, and filtering it out of the denominator let a quiet window read "5 of 5 passing" while three budgets were checked by nobody. Also, a ratio under 0.001% renders "<0.001%" rather than rounding to a flat "0%", which had produced a row reading "target 0% · current 0% · FAIL".
 - 2026-08-12 M5 review 4: the sidebar tree is hidden in icon mode (group-data-[collapsible=icon]:hidden on both the sub-lists and the root menu). Replacing SidebarMenuSub with a plain ul had dropped the class the shadcn component carried, and top-level rows sit in no sub-list so they leaked even before that — either way a 66 px rail cannot show a path, a count, or a twisty. ui-spec asserts the collapsed state now; seen red at 2 rows past the edge.
+
+- 2026-08-13 M5 retro: the debug trace spine (docs/debugging.md) did not land in M5 as that doc projected — the runbook's M5 row never included it, and nothing tracked the divergence. All three implementations (core/web/scrubber) now target M6; debugging.md's status line says so.
+- 2026-08-13 M5 retro: docs/ui.md gains §Rendered-page invariants — seven numeric invariants (containment, text survival, bounded growth, pinned chrome, number-vs-verdict, absence shown, one-fact-one-source) plus verifier discipline (geometry measured, positive preconditions, every state, seen red). Basis: all five M5 review rounds failed on the rendered page and zero failed in unit tests; the checks are derived from invariants now instead of from the bug list.
 
 ## Conflicts
 
