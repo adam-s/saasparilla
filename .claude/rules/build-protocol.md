@@ -2,10 +2,10 @@
 
 ## Current milestone
 
-**M6 BUILT, GATE NOT FLIPPED** (2026-08-13): T7.1–T7.4 + the catalog flip
-committed, evidence in gates/M6.txt; only the review round is left. **M7
-next**: Airbyte + Dagster ELT. Update this pointer at every transition —
-it is the resume anchor after compaction.
+**M6 PASSED** (2026-08-13), reviewer verdict FLIP after fixing one major +
+seven minors. **M7 next**: Airbyte + Dagster ELT (T8.1–T8.3) + the debug
+trace spine, which has now slipped twice. Update this pointer at every
+transition — it is the resume anchor after compaction.
 
 ## Session ritual (after every resume/compaction, before new work)
 
@@ -57,18 +57,16 @@ it is the resume anchor after compaction.
 ## Efficiency rules (M3–M6 retros — the loops that cost real time)
 
 - Test isolation is step zero: fresh DB + own flushed Redis logical db
-  BEFORE the first e2e (~15 rounds in M3). Fixture rows live in the seed;
-  mid-test inserts clean up in `finally`, never after an assertion.
+  BEFORE the first e2e (~15 rounds in M3); fixture rows live in the seed,
+  mid-test inserts clean up in `finally`.
 - A check saying "every X" ENUMERATES X from the source of truth — hand
   lists missed members in M3, M4, and twice in M5.
-- An invariant fix greps every CONSUMER of the identifier first —
-  api.error_rate_5xx had three; one-per-round cost two extra reviews (M5).
-- Live smoke: the port serves a HEAD build against a MIGRATED db (bit M3,
-  M4, M6 — init.sh now migrates every session); restart after a load test
-  before probing error paths; a hung port is often a stopped Docker daemon
-  (`docker info` first); servers via run_in_background.
-- A probe counts only after ONE sampled response is verified 2xx and the
-  handler/cache is read: the cold bench timed the cache in M3 AND M5.
+- An invariant fix greps every CONSUMER first (api.error_rate_5xx had
+  three; one-per-round cost two extra reviews — M5).
+- Live smoke: the port serves a HEAD build against a MIGRATED db (M3/M4/M6;
+  init.sh migrates now); a probe counts only once ONE sampled response is
+  verified 2xx and the handler/cache read (the cold bench timed the cache
+  twice); restart after a load test; `docker info` when a port hangs.
 - Exit codes die in pipes — `${PIPESTATUS[0]}` or redirect to a file (a
   22/23 FAIL printed "exit: 0" through `| tee | tail`, M5); hand-parsed
   connection URLs drop parts silently, so unit-test every part (BullMQ kept
@@ -78,17 +76,19 @@ it is the resume anchor after compaction.
   product bug, blanked interiors, two false alarms — M4/M5).
 - Prefer Edit/Write over shell rewrites — re-injecting files is pure
   token cost; derive expectations from fixtures in code, not by hand.
-- Unit fakes pin YOUR contract, not the library's — every third-party
-  client call gets one run against the real dependency: faked seek()
-  passed while the real one takes a TopicPartition and crashed the
-  consumer (M6). A failure drill ends by probing EVERY process left alive
-  — that sweep caught the API dying on a Postgres restart (M6).
-- A new check counts only once you have SEEN it red — break the thing or
-  revert the fix and watch it fail (vacuous passes in M4 and M5).
-- Never loosen an assertion in the commit that changes what it asserts;
-  anything rewritten during review gets a test pinning its semantics in
-  that same commit (applied unevenly in M5 until a reviewer caught it).
-- Quoted spec copy is pasted and asserted verbatim, never paraphrased.
+- Unit fakes pin YOUR contract, not the library's — every third-party call
+  gets one run against the real dependency (a faked seek() passed while the
+  real one takes a TopicPartition and crashed the consumer); a failure
+  drill ends by probing EVERY process left alive (that sweep caught the API
+  dying on a Postgres restart — both M6).
+- A new check counts only once you have SEEN it red (vacuous passes in M4
+  and M5); never loosen an assertion in the commit that changes what it
+  asserts; anything rewritten during review gets a test in that same
+  commit; quoted spec copy is asserted verbatim, never paraphrased.
+- A fixture generated FROM the implementations proves they agree on what it
+  SAMPLES and nothing else — fuzz the contract for divergence classes and
+  promote each to a case (M6 shipped 8 green cases while 7 of 15 fuzzed
+  inputs diverged: falsy-vs-nullish ids, two date parsers, two string caps).
 - Layout truth lives in the real browser (jsdom has none): UI work follows
   docs/ui.md §Rendered-page invariants — geometry measured, positive
   preconditions, every state, seen red. All five M5 review rounds failed

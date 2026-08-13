@@ -41,7 +41,7 @@
       "scope": "Kafka becomes the default event path + services/scrubber (Python)",
       "gate": "pipeline acceptance block in 06-verification.md, incl. the redaction test",
       "artifact": "gates/M6.txt",
-      "status": "failing"
+      "status": "passing"
     },
     "M7": {
       "scope": "ELT: abctl + Postgres->Postgres sync + Dagster marts (pipeline/), no credentials",
