@@ -25,11 +25,33 @@ export type BudgetQuery =
 
 type BudgetId = Exclude<keyof typeof budgets, "$comment">
 
+/**
+ * THE meaning of api.error_rate_5xx, shared by the budget row and the
+ * Section-1 tile — review 3 found the same page showing 0% PASS on the row
+ * and a red 0.004% on the tile, because only the row subtracted /ask's
+ * documented 503 LLM_UNAVAILABLE (no provider until M8; stress.mjs makes the
+ * same subtraction — grep askUnavailable). One budget id, one expression.
+ *
+ * `or vector(0)` on the numerator terms: zero 5xx is a NUMBER (0), not an
+ * absence — without it a clean window renders "no data" and the budget never
+ * passes. The denominator stays bare so that no traffic at all still reads
+ * as "no data" rather than a flattering 0%.
+ */
+export const errorRate5xx = (window: string): string =>
+  `((sum(rate(http_requests_total{status=~"5.."}[${window}])) or vector(0))` +
+  ` - (sum(rate(http_requests_total{route="/ask",status="503"}[${window}])) or vector(0)))` +
+  ` / sum(rate(http_requests_total[${window}]))`
+
 export const BUDGET_QUERIES = {
+  // {{range}}, not a [5m] literal, on every rate window below: review 3 found
+  // three budgets reading "no data" ten minutes after the traffic stopped,
+  // silently shrinking the board's "N of M passing" denominator — all-green
+  // with a budget unmeasured, the exact failure the nodata state exists to
+  // surface. The window picker now means what it says for every row.
   "api.query.warm.p95_ms": {
     kind: "promql",
     query:
-      '1000 * histogram_quantile(0.95, sum by (le) (rate(query_duration_seconds_bucket{route="/query",outcome="warm"}[5m])))',
+      '1000 * histogram_quantile(0.95, sum by (le) (rate(query_duration_seconds_bucket{route="/query",outcome="warm"}[{{range}}])))',
     unit: "ms",
     note: "Cache-served /query requests only. Reading this off http_request_duration_seconds instead blends warm and cold, so the number tracks the caller's hit rate: 0.48 ms under a repeated-body flood, 124 ms under real dashboard traffic, same healthy process.",
   },
@@ -41,32 +63,18 @@ export const BUDGET_QUERIES = {
     // seconds carries exactly that as a label. A ratcheted budget that
     // gated nothing now gates.
     query:
-      '1000 * histogram_quantile(0.95, sum by (le) (rate(query_duration_seconds_bucket{route="/query",outcome="cold"}[5m])))',
+      '1000 * histogram_quantile(0.95, sum by (le) (rate(query_duration_seconds_bucket{route="/query",outcome="cold"}[{{range}}])))',
     unit: "ms",
   },
   "api.events.p99_ms": {
     kind: "promql",
     query:
-      '1000 * histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{route="/events"}[5m])))',
+      '1000 * histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{route="/events"}[{{range}}])))',
     unit: "ms",
   },
   "api.error_rate_5xx": {
     kind: "promql",
-    // `or vector(0)` on the numerator: zero 5xx is a NUMBER (0), not an
-    // absence — without it a clean window renders "no data" and the budget
-    // never passes. The denominator stays bare so that no traffic at all
-    // still reads as "no data" rather than a flattering 0%.
-    //
-    // /ask's 503 LLM_UNAVAILABLE is subtracted for the same reason
-    // stress.mjs subtracts it: no provider is configured until M8, so it is
-    // a documented answer rather than a fault. One budget id must not mean
-    // two different things to its two consumers — before this, a stress run
-    // turned the board red while stress itself reported 0 faults. When M8
-    // lands, this term goes to zero on its own (grep askUnavailable).
-    query:
-      '((sum(rate(http_requests_total{status=~"5.."}[5m])) or vector(0))' +
-      ' - (sum(rate(http_requests_total{route="/ask",status="503"}[5m])) or vector(0)))' +
-      " / sum(rate(http_requests_total[5m]))",
+    query: errorRate5xx("{{range}}"),
     unit: "ratio",
   },
   "node.eventloop_lag.p99_ms": {

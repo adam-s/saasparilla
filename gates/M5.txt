@@ -74,10 +74,10 @@ straight against :9090, then compared with the rendered board at :5174
 
   budget                             board      direct     verdict
   api.query.warm.p95_ms              0.48 ms    0.4750     PASS
-  api.query.cold.p95_ms              9.78 ms    9.784      PASS
-  api.events.p99_ms                  1.45 ms    1.446      PASS
+  api.query.cold.p95_ms              9.86 ms    9.86       PASS
+  api.events.p99_ms                  1.83 ms    1.83       PASS
   api.error_rate_5xx                 0%         0          PASS
-  node.eventloop_lag.p99_ms          38 ms      37.72      PASS
+  node.eventloop_lag.p99_ms          52 ms      52         PASS
   pg.pool.waiting.max                0          0          PASS
   queues.failed.max                  0          0          PASS
   ingest.lag.max_s                   249.58 s   249.6      FAIL (logged)
@@ -86,9 +86,12 @@ straight against :9090, then compared with the rendered board at :5174
   pipeline.event_to_pg.p95_s         –          pending    n/a (M6)
   kafka.consumer_lag.max             –          pending    n/a (M6)
 
-Board header: "7 of 8 passing" — matching the 7/8 measured directly. The
-error-rate row was read with 11 × /ask 503 LLM_UNAVAILABLE live in the
-window, so its 0% is the carve-out working, not an absence of 503s.
+Board header: "7 of 8 passing" — matching the 7/8 measured directly. Read
+in the two states review 3 proved broken: with an /ask 503 live in the
+window (so the 0% is the carve-out working, not an absence of 503s) and
+with no /query traffic for over five minutes (so every budget still has a
+value rather than dropping out of the denominator). The Section-1 tiles
+were read in the same state: error rate 0% ok, agreeing with its row.
 
 **The one FAIL, logged not weakened** (DECISIONS 2026-08-12): two real
 causes, neither a metric artifact. Prometheus shows
@@ -186,7 +189,48 @@ Fixed alongside it, each seen red before being trusted:
   committed in obs-acceptance.mjs. `pnpm scripts:syntax` is in the chain
   now; seen red on a deliberate duplicate declaration.
 
-Open, carried to M6 (neither invalidates this milestone): Prometheus
+## what the THIRD adversarial review caught
+
+Two rounds had each found something real, so a third ran rather than
+assuming convergence. It confirmed all three headline numbers reproduce
+and found two more blockers, both on the rendered page rather than in the
+scripts:
+
+- **The single-meaning property still didn't hold — there were three
+  consumers, and review 2 fixed two.** The Section-1 error-rate tile
+  carried its own copy of the expression without the /ask carve-out, so
+  the same page showed a red 0.004% tile directly above a 0% PASS budget
+  row, during the very stress scenario the gate cites. Both now call one
+  exported `errorRate5xx(window)`.
+- **Three budgets hardcoded `[5m]` and went unmeasured in steady state.**
+  Ten minutes after traffic stopped they read "no data in window", which
+  the board excludes from its denominator — "4 of 5 passing" with three
+  budgets neither green, red, nor logged. All budget windows are
+  `{{range}}` now, and a test rejects any literal window in a budget
+  expression.
+
+Fixing that surfaced a third bug the reviewer hadn't reached: the board
+substituted the window with `String.replace`, which replaces only the
+FIRST occurrence, so the three-window error-rate query went out
+half-substituted and Prometheus rejected it as a parse error — rendered,
+of course, as "no data". `replaceAll`, pinned by a test that fails against
+the old behavior.
+
+Also closed: the tile thresholds now derive from `perf/budgets.json`
+(`TileSpec.budget` had been decorative — the p95 tile carried a 0.5 s
+breach against a budget ratcheted to 100 ms, so editing the budget file
+changed nothing on any tile); the event-loop tile charts the series its
+ring is actually asserted from; and `queries.test.ts`'s enumeration had
+been hand-scoped to the exports that passed, with the prom-client
+exemption written as a no-op (`&& allowed.has(name)`) — it now covers
+every exported expression, and went red on exactly the three series the
+narrowed list had omitted.
+
+Open, carried to M6: obs-admin has no asserting browser layer — ui-spec
+gates only the web app, so the two disagreements above were visible only
+to a hand-driven Playwright read. Both blockers this round were rendered-
+page defects that no unit test could have caught, which is the argument
+for building it. Also: Prometheus
 scraping the same /metrics resets the lag histogram between stress
 samples, so a stall in that gap is invisible to stress though the board's
 max_over_time still sees it; and Phase 9's AC sentence "a deliberate

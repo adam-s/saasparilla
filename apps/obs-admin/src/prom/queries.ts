@@ -1,6 +1,8 @@
 // Every PromQL expression this app runs, in one file — the queries ARE the
 // spec (05-obs-admin.md §1-4), and keeping them together is what makes the
 // dashboard reviewable without opening a component.
+import budgets from "@budgets"
+import { errorRate5xx } from "./budget-queries"
 
 export interface TileSpec {
   id: string
@@ -16,6 +18,22 @@ export interface TileSpec {
   help: string
 }
 
+/**
+ * Breach threshold FROM the budget file, in the tile's own unit — 05-obs-admin
+ * §1: "thresholds from budgets where one exists". Review 3 found the `budget`
+ * field decorative: the p95 tile carried a hardcoded breach of 0.5 s, the
+ * PRE-ratchet value of a budget that now reads 100 ms, so editing
+ * perf/budgets.json changed nothing on any tile — a consumer silently exempt
+ * from "ratchet, never loosen". Build-time values on purpose: tiles must keep
+ * working when the API (and its GET /perf/budgets) is down.
+ */
+const breachFor = (id: keyof typeof budgets & string, unit: TileSpec["unit"]): number => {
+  const value = budgets[id] as number
+  return id.endsWith("_ms") && unit === "seconds" ? value / 1000 : value
+}
+const warnFor = (id: keyof typeof budgets & string, unit: TileSpec["unit"]): number =>
+  breachFor(id, unit) / 2
+
 export const TILES: TileSpec[] = [
   {
     id: "rps",
@@ -27,19 +45,15 @@ export const TILES: TileSpec[] = [
   {
     id: "error_rate",
     label: "Error rate (5xx)",
-    // `or vector(0)` on the NUMERATOR only. Without it, a window with zero 5xx
-    // returns no series at all and the tile renders "–" — so a perfectly
-    // healthy service looks unmeasured. With it on the denominator too, a
-    // window with no traffic would divide by zero and report 0% errors, which
-    // is the opposite lie. This way: no traffic → "–", traffic with no
-    // errors → 0%.
-    query:
-      '(sum(rate(http_requests_total{status=~"5.."}[5m])) or vector(0)) / sum(rate(http_requests_total[5m]))',
+    // The SAME expression the budget row runs (one budget id, one meaning) —
+    // review 3 caught this tile red at 0.004% while the row directly below it
+    // said 0% PASS, because only the row subtracted /ask's documented 503.
+    query: errorRate5xx("5m"),
     unit: "ratio",
     warn: 0,
     breach: 0,
     budget: "api.error_rate_5xx",
-    help: "429s are correct behaviour under load; 5xx never is.",
+    help: "429s are correct behaviour under load; 5xx never is. /ask's 503 LLM_UNAVAILABLE is excluded until M8 configures a provider.",
   },
   {
     id: "p95",
@@ -47,8 +61,8 @@ export const TILES: TileSpec[] = [
     query:
       "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))",
     unit: "seconds",
-    warn: 0.05,
-    breach: 0.5,
+    warn: warnFor("api.query.cold.p95_ms", "seconds"),
+    breach: breachFor("api.query.cold.p95_ms", "seconds"),
     budget: "api.query.cold.p95_ms",
     help: "Across every route — the per-route view is the chart below.",
   },
@@ -57,8 +71,8 @@ export const TILES: TileSpec[] = [
     label: "Ingest lag",
     query: "ingest_lag_seconds",
     unit: "seconds",
-    warn: 60,
-    breach: 120,
+    warn: warnFor("ingest.lag.max_s", "seconds"),
+    breach: breachFor("ingest.lag.max_s", "seconds"),
     budget: "ingest.lag.max_s",
     help: "Now minus the newest transcript mtime ingested. No sample means nothing has been ingested yet.",
   },
@@ -72,13 +86,18 @@ export const TILES: TileSpec[] = [
   },
   {
     id: "eventloop_p99",
-    label: "Event-loop lag p99",
-    query: "nodejs_eventloop_lag_p99_seconds",
+    label: "Event-loop lag (max)",
+    // _max_seconds, deviating from 05 §1's `nodejs_eventloop_lag_p99_seconds`
+    // (logged in DECISIONS): prom-client resets the histogram every scrape, so
+    // the p99 of a scrape-to-scrape window cannot exceed it and reads ~11 ms
+    // through a 400 ms stall under load. This tile carries the budget's ring —
+    // it must chart the series the budget is actually asserted from.
+    query: "nodejs_eventloop_lag_max_seconds",
     unit: "seconds",
-    warn: 0.05,
-    breach: 0.1,
+    warn: warnFor("node.eventloop_lag.p99_ms", "seconds"),
+    breach: breachFor("node.eventloop_lag.p99_ms", "seconds"),
     budget: "node.eventloop_lag.p99_ms",
-    help: "Rising lag means the API is CPU-bound, whatever the latency chart says.",
+    help: "Worst event-loop stall since the last scrape. Rising lag means the API is CPU-bound, whatever the latency chart says.",
   },
 ]
 

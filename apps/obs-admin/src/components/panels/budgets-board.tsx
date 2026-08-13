@@ -48,8 +48,12 @@ export function BudgetsBoard() {
   const results = useQueries({
     queries: ids.map((id) => {
       const spec = budgetQuery(id)
+      // replaceAll: a string pattern with .replace substitutes only the FIRST
+      // occurrence, and the error-rate expression carries three windows — the
+      // half-substituted query was a Prometheus parse error rendered as
+      // "no data".
       const query =
-        spec?.kind === "promql" ? spec.query.replace("{{range}}", rangeLiteral) : null
+        spec?.kind === "promql" ? spec.query.replaceAll("{{range}}", rangeLiteral) : null
       return {
         queryKey: ["budget", id, query, rangeLiteral],
         enabled: query !== null,
@@ -78,7 +82,7 @@ export function BudgetsBoard() {
         : spec?.kind === "pending"
           ? `arrives in ${spec.milestone}`
           : spec?.kind === "promql"
-            ? (spec.note ?? spec.query.replace("{{range}}", rangeLiteral))
+            ? (spec.note ?? spec.query.replaceAll("{{range}}", rangeLiteral))
             : "add an entry to budget-queries.ts"
 
     return { id, target, measured, verdict, note, unit: unitFor(id) }

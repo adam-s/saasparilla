@@ -73,6 +73,9 @@ export class CacheService {
     await this.write(key, JSON.stringify(value));
     // `fresh` skipped the read, so it never had a chance to be warm — it is
     // cold by construction and belongs with the other cold observations.
+    // A compute() that THROWS records nothing on purpose: the request 500s,
+    // which the error-rate budget owns; folding its duration in here would
+    // let failures drag a latency percentile the wrong way.
     done({ route, outcome: "cold" });
     return value;
   }

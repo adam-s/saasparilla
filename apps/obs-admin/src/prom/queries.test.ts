@@ -10,7 +10,19 @@ import { describe, expect, it } from "vitest"
 // ?raw so this stays a browser-target module: apps/obs-admin has no node types.
 import catalogSource from "../../../../apps/api/src/common/metrics/catalog.ts?raw"
 import { BUDGET_IDS, budgetQuery } from "./budget-queries"
-import { KAFKA_SERIES, POOL_SERIES, QUEUE_SERIES, TILES } from "./queries"
+import {
+  CPU_SERIES,
+  INGEST_SERIES,
+  KAFKA_SERIES,
+  POOL_SERIES,
+  POOL_WAITING,
+  PROCESS_SERIES,
+  QUEUE_FAILED,
+  QUEUE_SERIES,
+  SCRUBBER_QUERY,
+  TILES,
+  latencyQuantile,
+} from "./queries"
 import budgets from "@budgets"
 
 /** Metric names the API declares, read from apps/api's catalog at test time. */
@@ -32,15 +44,28 @@ const promqlOf = (id: string): string | null => {
   return spec !== undefined && spec.kind === "promql" ? spec.query : null
 }
 
+// EVERY expression the app renders — review 3 caught this list hand-scoped to
+// the exports that happened to pass, omitting PROCESS/CPU/INGEST/SCRUBBER
+// (the build-protocol rule: enumerate "every X" from the source of truth,
+// which here is queries.ts's export surface, kept in sync by the count guard
+// below).
 const allExpressions = (): { where: string; expr: string }[] => [
   ...BUDGET_IDS.map((id) => ({ where: `budget ${id}`, expr: promqlOf(id) ?? "" })).filter(
     (e) => e.expr !== "",
   ),
   ...TILES.map((t) => ({ where: `tile ${t.id}`, expr: t.query })),
-  ...[...QUEUE_SERIES, ...KAFKA_SERIES, ...POOL_SERIES].map((s) => ({
-    where: `series ${s.label}`,
-    expr: s.query,
-  })),
+  ...[
+    ...QUEUE_SERIES,
+    ...KAFKA_SERIES,
+    ...POOL_SERIES,
+    ...PROCESS_SERIES,
+    ...CPU_SERIES,
+    ...INGEST_SERIES,
+  ].map((s) => ({ where: `series ${s.label}`, expr: s.query })),
+  { where: "series queue failed", expr: QUEUE_FAILED },
+  { where: "series pool waiting", expr: POOL_WAITING },
+  { where: "scrubber panel", expr: SCRUBBER_QUERY },
+  { where: "latency chart", expr: latencyQuantile(0.95, "all") },
 ]
 
 describe("the obs-admin PromQL", () => {
@@ -69,16 +94,31 @@ describe("the obs-admin PromQL", () => {
       for (const match of bare.matchAll(/\b([a-z_][a-z0-9_]{4,})\b(\s*\()?/gi)) {
         const name = match[1]!
         if (match[2] !== undefined || KEYWORDS.has(name)) continue
-        if (/^(process_|nodejs_)/.test(name) && allowed.has(name)) continue
+        // prom-client's default-metric family; §2 documents it as one row.
+        // UNCONDITIONAL, like dashboard-coverage.test.ts's copy — review 3
+        // found this exemption written as `&& allowed.has(name)`, a no-op
+        // that forced the enumeration to shrink around what passed.
+        if (/^(process_|nodejs_)/.test(name)) continue
         if (!allowed.has(name)) unknown.add(`${name} (in ${where})`)
       }
     }
     expect([...unknown]).toEqual([])
   })
 
-  it("substitutes the window into every {{range}} it uses", () => {
+  it("every {{range}} sits inside a windowed function", () => {
     for (const { where, expr } of allExpressions())
       if (expr.includes("{{range}}"))
-        expect(expr, where).toMatch(/(max|min|avg|sum|rate|increase)_?[a-z_]*over_time\(/)
+        expect(expr, where).toMatch(/(_over_time\(|\b(rate|increase|irate)\()/)
+  })
+
+  it("no budget rate-window is a hardcoded literal — the picker must mean something", () => {
+    // Review 3: three budgets hardcoded [5m], so ten minutes after traffic
+    // stopped they read "no data" and silently left the board's "N of M
+    // passing" denominator. A budget query may only take its window from the
+    // picker.
+    for (const id of BUDGET_IDS) {
+      const expr = promqlOf(id)
+      if (expr !== null) expect(expr, `budget ${id}`).not.toMatch(/\[\d+[smhd]\]/)
+    }
   })
 })

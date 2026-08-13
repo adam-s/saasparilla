@@ -71,6 +71,25 @@ describe("BudgetsBoard", () => {
     expect(within(row).getByText(/arrives in M6/)).toBeInTheDocument()
   })
 
+  it("substitutes EVERY {{range}}, not just the first — three-window queries must parse", async () => {
+    // .replace with a string pattern substitutes one occurrence; the
+    // error-rate expression carries three windows, and the half-substituted
+    // query was a Prometheus parse error rendered as "no data in window".
+    const fetchMock = stubProm({
+      budgets: { "api.error_rate_5xx": 0 },
+      prom: [{ match: "http_requests_total", value: 0 }],
+    })
+    renderWithProviders(<BudgetsBoard />)
+    const row = await rowFor("api.error_rate_5xx")
+    await waitFor(() => expect(row.dataset.verdict).toBe("pass"))
+
+    const promQueries = fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), "http://obs.test").searchParams.get("query"))
+      .filter((q): q is string => q !== null)
+    expect(promQueries.length).toBeGreaterThan(0)
+    for (const q of promQueries) expect(q).not.toContain("{{")
+  })
+
   it("counts only the measurable budgets in 'N of M passing'", async () => {
     stubProm({
       budgets: BUDGETS,
