@@ -1,5 +1,9 @@
-M8 gate evidence — 2026-08-13, written from runs at HEAD (8bd8a15 + the
-live-provider warning), BEFORE the adversarial review.
+M8 gate evidence — 2026-08-13, rewritten at HEAD after adversarial review
+round 1 returned DO NOT FLIP (2 blockers, 3 majors, 5 minors).
+
+Rewritten, not amended. Evidence that accumulates round by round keeps the
+claims each round refuted, which is what blocked M7's third and fifth rounds.
+Every number below is from a run on the tree these fixes produced.
 
 Gate: "LLM acceptance block incl. live smoke, MCP + ask-evals; features flag
 correct in all three provider states"
@@ -73,13 +77,17 @@ REST" holds by construction.
    provider is available.
 
 9. "features flag correct in all three provider states" (the gate line)
-   PASS — claude-cli resolved (llm:true), anthropic-api with no key DEGRADES to
-   none rather than failing to boot (llm.e2e.test.ts), LLM_PROVIDER=none
-   (query.e2e.test.ts). All three over real HTTP.
+   PASS — but it enumerated TWO until round 1. claude-cli (llm:true),
+   anthropic-api WITH a key (llm:true, llmProvider:"anthropic-api" — added in
+   round 1; the suite previously asserted only the no-key DEGRADE path, which
+   resolves to `none` and is therefore the same state twice), and
+   LLM_PROVIDER=none. All three over real HTTP.
 
 10. "live smoke: one real digest <=600 tokens"
-    PASS — llm_calls rows 1-2: digest@2 335 output tokens, digest@3 332. Both
-    under the cap.
+    MEASURED AT digest@3, NOT AT HEAD — see disclosures. llm_calls rows 1-2:
+    digest@2 335 output tokens, digest@3 332, both far under the cap. HEAD
+    ships digest@4, whose only rendered difference from @3 is the week's zone
+    label ("(UTC)" became the actual zone). No live run exists against @4.
 
 11. "and one real /ask round-trip"
     PASS — llm_calls rows 3-4 (2026-08-13 11:46 UTC), a translate+answer pair,
@@ -88,23 +96,52 @@ REST" holds by construction.
 
 ## verifier runs at HEAD
 
-pnpm check                exit 0 — 432 api / 145 core / 54 web / 42 obs-admin,
+pnpm check                exit 0 — 436 api / 146 core / 54 web / 42 obs-admin,
                           plus scrubber 66, pipeline 15, connector 15 (pytest+ruff)
 pnpm ui-spec              49/49 (live provider) and 49/49 (LLM_PROVIDER=none)
 LLM/MCP suites            52 tests across ask-evals, ask.e2e, mcp.e2e,
                           digest.e2e, llm.e2e
-pnpm tz-matrix            clean on core and web across 5 hostile zones
+pnpm tz-matrix            clean on core, web, api AND the full repo across 5
+                          hostile zones. Round 1 found the evidence had run it
+                          on core and web only, and api was where it was red.
 live MCP stdio smoke      5 tools listed; query_metrics identical to REST
+
+## round 1 findings, and what closed them
+
+B1 /mcp had no rate-limit guard although 03-api.md's endpoint table marks it
+   rate-limited — so `regenerate_digest`, which enqueues a job that spends a
+   live plan-billed call, had no per-IP bound. CLOSED: guard added, and
+   `rate-limit.e2e.test.ts` now ENUMERATES routes from the app's own OpenAPI
+   document instead of a hand list. Seen red: expected ['POST /mcp'] to be [].
+B2 digest.e2e was the one M8 suite not pinning TZ and failed 7 tests under
+   Pacific/Niue — a zone tz-matrix declares hostile in this very diff. The
+   evidence claimed the matrix was "clean" having never run it on api.
+   CLOSED: zone pinned; matrix green on api and on the full repo; the runner
+   now confirms a new failure with a second run before reporting it, because a
+   flake was indistinguishable from a timezone finding.
+M2 the third provider state was never asserted. CLOSED (clause 9 above).
+M3 the "version guard" pinned the version, not the text — a silent edit to any
+   sentence no `toContain` covered broke nothing. CLOSED: the rendered prompt
+   is hashed. Seen red by changing four words.
+m  "throws at STARTUP" was true by accident (the throw came from
+   McpService.onModuleInit). CLOSED: configureApp validates by name.
+M1 OPEN — see the first disclosure below.
 
 ## disclosures — read these before flipping
 
+* OPEN (M1): the live digest smoke is not at HEAD. Rows 1-2 predate the
+  digest@4 bump. Closing it honestly costs one more live call, which the
+  budget below says we do not have. Left OPEN and visible rather than
+  re-scoped quietly; the maintainer's call.
 * LIVE-CALL BUDGET EXCEEDED. The runbook caps M8 at <=10 live calls. llm_calls
   holds 10 audited calls; DECISIONS records 2 further unaudited calls in T12.0
   that measured the CLI envelope before the audit table existed. So the true
   total is ~12 against a cap of 10.
-* FOUR OF THOSE CALLS ARE UNATTRIBUTED. Rows 7-10 are two complete /ask
-  round-trips at 12:54 and 13:04 UTC that follow no deliberate command in this
-  session. The dev API auto-detects `claude` on PATH, so any long-running
+* SIX OF THOSE CALLS WERE NOT DELIBERATE SMOKE. Rows 5-6 are a second /ask
+  round-trip spent re-running the same question (DECISIONS 2026-08-13 T12.2);
+  round 1 noted this ledger omitted them. Rows 7-10 are two further complete
+  /ask round-trips at 12:54 and 13:04 UTC that follow no deliberate command in
+  this session. The dev API auto-detects `claude` on PATH, so any long-running
   process could have spent them. Cause not established; not hidden.
   Mitigation added: LlmService now WARNS at startup when a live provider
   resolves, naming that the process can spend. ui-spec was cleared as the
