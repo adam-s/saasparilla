@@ -26,12 +26,19 @@ function step(seconds: number, max: number): number {
   return Math.min(STEPS, Math.ceil((seconds / max) * STEPS))
 }
 
+/** Weekday index (Monday = 0) of a calendar date. Framed in UTC so the
+ *  reader's zone cannot move it — these are the SERVER's days, and a local-parts
+ *  Date would make the label depend on who is looking. */
+function weekdayOf(date: string): number {
+  return (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7
+}
+
+const MONTHS = new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" })
+
 function labelFor(date: string, hour: number): string {
-  const [y, m, d] = date.split("-").map(Number)
-  const local = new Date(y, m - 1, d)
-  const weekday = WEEKDAYS[(local.getDay() + 6) % 7]
-  const month = local.toLocaleString(undefined, { month: "short" })
-  return `${weekday} ${month} ${d}, ${String(hour).padStart(2, "0")}:00`
+  const day = Number(date.slice(8, 10))
+  const month = MONTHS.format(new Date(`${date}T00:00:00Z`))
+  return `${WEEKDAYS[weekdayOf(date)]} ${month} ${day}, ${String(hour).padStart(2, "0")}:00`
 }
 
 export function FocusTimeSvg({ filters }: { filters?: QueryFilter[] }) {
@@ -75,7 +82,13 @@ export function FocusTimeSvg({ filters }: { filters?: QueryFilter[] }) {
       <CardHeader>
         <CardTitle>Focus time</CardTitle>
         <CardDescription>
-          Last 14 days by hour — fixed window, independent of the range picker.
+          {/* Whose hours the columns are. Without it the grid reads as the
+              reader's clock — with the API on UTC and a reader in
+              America/Los_Angeles the column marked 09:00 is their 02:00. It
+              belongs in the caption, not painted into the SVG, where it
+              collided with the first row of cells. */}
+          Last 14 days by hour in {timezone ?? "…"} — fixed window, independent of the
+          range picker.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -100,8 +113,7 @@ export function FocusTimeSvg({ filters }: { filters?: QueryFilter[] }) {
             >
               {dates.map((date, dayIndex) => {
                 const y = dayIndex * (CELL + GAP)
-                const [yy, mm, dd] = date.split("-").map(Number)
-                const weekday = WEEKDAYS[(new Date(yy, mm - 1, dd).getDay() + 6) % 7]
+                const weekday = WEEKDAYS[weekdayOf(date)]
                 return (
                   <g key={date}>
                     <text
@@ -144,16 +156,6 @@ export function FocusTimeSvg({ filters }: { filters?: QueryFilter[] }) {
                   {String(hour).padStart(2, "0")}:00
                 </text>
               ))}
-              {/* Whose hours these are. Without it the grid reads as the
-                  reader's clock, and with the API on UTC and a reader in
-                  America/Los_Angeles the column marked 09:00 is their 02:00. */}
-              <text
-                x={LABEL_W}
-                y={11}
-                className="fill-muted-foreground text-xs"
-              >
-                {`hours in ${timezone ?? "…"}`}
-              </text>
             </svg>
           </div>
         )}

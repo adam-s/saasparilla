@@ -13,6 +13,7 @@
 // whose day. Instants elsewhere in the UI (a session's start time, "2h ago")
 // stay in the browser's zone, which is Datadog's rule and the right one for a
 // point in time.
+import { GlobeIcon } from "lucide-react"
 import { useServerTimezone } from "@/api/hooks"
 
 export function AnalyticsTimezone() {
@@ -20,13 +21,13 @@ export function AnalyticsTimezone() {
   const browser = Intl.DateTimeFormat().resolvedOptions().timeZone
   if (timezone === undefined) return null
 
-  // Called out only when they differ: a line that always says "days in
-  // America/New_York" to a reader in America/New_York is noise, and noise is
-  // what gets ignored on the day it matters.
+  // The mismatch gets its own line rather than a parenthetical, because the
+  // parenthetical wrapped mid-zone-name and made the least important line in
+  // the footer the loudest thing in it. Icon and gap match IngestStatus above,
+  // so the two read as one block instead of two decisions.
   const differs = timezone !== browser
   return (
-    <p
-      className={`px-2 text-xs ${differs ? "text-foreground" : "text-muted-foreground"}`}
+    <div
       data-slot="analytics-timezone"
       title={
         differs
@@ -34,7 +35,13 @@ export function AnalyticsTimezone() {
           : `Days, weeks and months are counted in ${timezone}.`
       }
     >
-      {differs ? `Days in ${timezone} (not ${browser})` : `Days in ${timezone}`}
-    </p>
+      <p className="text-muted-foreground flex items-center gap-2 px-2 text-xs">
+        <GlobeIcon className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate">Days in {timezone}</span>
+      </p>
+      {differs ? (
+        <p className="text-muted-foreground/70 truncate pl-9 text-xs">you’re in {browser}</p>
+      ) : null}
+    </div>
   )
 }

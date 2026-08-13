@@ -50,4 +50,27 @@ export default defineConfig([
       'react-hooks/refs': 'off',
     },
   },
+  // Temporal footguns. Both of these shipped here on 2026-08-13, and neither
+  // throws — a wrong date is a plausible date, so a linter is the only thing
+  // that sees it before a user does. See .agents/skills/red-team-temporal.
+  {
+    files: ['**/*.{ts,tsx}'],
+    ignores: ['src/components/ui/**', 'src/hooks/**'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "CallExpression[callee.property.name='slice'][callee.object.callee.property.name='toISOString']",
+          message:
+            'Slicing a date out of an ISO instant reads it in UTC, which is a third calendar on top of the two already in play. Use calendarDateIn(zone, instant) from core.',
+        },
+        {
+          selector: "NewExpression[callee.name='Date'][arguments.length>1]",
+          message:
+            "new Date(y, m, d) builds an instant in the BROWSER's zone, so anything derived from it moves with the reader. Do calendar arithmetic on YYYY-MM-DD strings with addCalendarDays from core.",
+        },
+      ],
+    },
+  },
 ])

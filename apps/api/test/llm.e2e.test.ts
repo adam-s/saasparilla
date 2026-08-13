@@ -151,6 +151,31 @@ describe("GET /digest/latest", () => {
     expect(response.body).toEqual({ digest: null });
   });
 
+  it("reports the stored week whatever zone the PROCESS is in", async () => {
+    // A Postgres DATE is a calendar date. node-postgres used to parse it into a
+    // JS Date at LOCAL midnight, and reading that back through
+    // `toISOString().slice(0, 10)` returned the day BEFORE for any server east
+    // of UTC — 2026-08-03 read as 2026-08-02 under Asia/Tokyo. db.ts now keeps
+    // the column a string, so the process zone cannot reach this value at all;
+    // flipping TZ around the request is how that is asserted rather than
+    // asserted-about.
+    await pool.query("delete from digests");
+    await pool.query(
+      `insert into digests (week_start, body_md, model, prompt_version, input_summary)
+       values ('2026-08-03', 'body', 'm', 'digest@4', '{}'::jsonb)`,
+    );
+    const original = process.env["TZ"];
+    try {
+      for (const zone of ["UTC", "Asia/Tokyo", "Pacific/Kiritimati", "Pacific/Niue"]) {
+        process.env["TZ"] = zone;
+        const response = await request(app.getHttpServer()).get("/digest/latest").expect(200);
+        expect(response.body.digest.weekStart).toBe("2026-08-03");
+      }
+    } finally {
+      process.env["TZ"] = original;
+    }
+  });
+
   it("returns the newest week, formatted as the UTC day it is", async () => {
     await pool.query("delete from digests");
     for (const week of ["2026-07-27", "2026-08-03"])

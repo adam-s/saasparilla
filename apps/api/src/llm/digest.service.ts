@@ -16,6 +16,7 @@ import {
   type DigestInput,
   type DigestProject,
 } from "core";
+import { addCalendarDays } from "core";
 import { todayIn } from "../common/dates.ts";
 import { PG_POOL } from "../db.ts";
 import type { QueryRequest, QueryRow } from "../query/query.types.ts";
@@ -33,14 +34,9 @@ export const MAX_DIGEST_OUTPUT_TOKENS = 600;
 
 const METRICS = ["sessions.count", "tokens.total", "cost.estimated", "focus.time"];
 
-/** Shift a calendar date by whole days. UTC frames the arithmetic; it is not a
- *  claim about anyone's zone — the same trick `daysBefore` and the web app's
- *  `addDays` use. */
-function shiftDays(date: string, days: number): string {
-  const shifted = new Date(`${date}T00:00:00Z`);
-  shifted.setUTCDate(shifted.getUTCDate() + days);
-  return shifted.toISOString().slice(0, 10);
-}
+/** Calendar arithmetic, from core — the one implementation the API, the web app
+ *  and this file all share. */
+const shiftDays = addCalendarDays;
 
 /** The Monday of `date`'s week. Postgres `date_trunc('week')` starts on Monday
  *  too, so the week the API buckets and the week named here are the same seven

@@ -35,4 +35,6 @@ line-length = 100
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
+# DTZ (flake8-datetimez): a naive datetime reaching a timestamptz column is
+# interpreted in the DB session's zone. Enabled with zero violations — a ratchet.
+select = ["E", "F", "I", "UP", "B", "SIM", "DTZ"]

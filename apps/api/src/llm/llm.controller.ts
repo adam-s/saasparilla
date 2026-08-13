@@ -37,7 +37,7 @@ export class LlmController {
   @ApiResponse({ status: 200, description: '{ "digest": Digest | null }' })
   async latestDigest(): Promise<{ digest: Digest | null }> {
     const { rows } = await this.pool.query<{
-      week_start: Date;
+      week_start: string;
       body_md: string;
       model: string;
       generated_at: Date;
@@ -49,9 +49,9 @@ export class LlmController {
     if (row === undefined) return { digest: null };
     return {
       digest: {
-        // A UTC calendar day, formatted as one. toISOString() on a DATE column
-        // would shift it in any timezone west of UTC and report the Sunday.
-        weekStart: row.week_start.toISOString().slice(0, 10),
+        // Already a calendar date: `db.ts` stops pg turning DATE columns into
+        // instants, so there is no zone here to get wrong.
+        weekStart: row.week_start,
         bodyMd: row.body_md,
         model: row.model,
         generatedAt: row.generated_at.toISOString(),
