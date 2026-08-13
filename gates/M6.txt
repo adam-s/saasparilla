@@ -1,0 +1,150 @@
+M6 gate evidence — 2026-08-13
+
+Gate: "pipeline acceptance block in 06-verification.md, incl. the redaction
+test"
+
+## what shipped
+
+T7.1 broker — Redpanda (single binary, dev-container mode) + Console on
+:8085 in docker-compose. Dual listeners so host clients (api, tests, rpk)
+and in-network clients each get an advertised address they can route back
+to. `usage-events` is created at 3 partitions by a one-shot `redpanda-init`
+service — partition count is an infra decision (raising it later
+re-shuffles key→partition for live keys), not the app's; `usage-events.dlt`
+at 1, since a parked poison message has no ordering to preserve.
+
+T7.2 outbox + producer — `@confluentinc/kafka-javascript` wired by hand as
+Nest providers, NOT Transport.KAFKA (hardcoded kafkajs, unmaintained since
+2023; retries every unhandled consumer exception forever; no DLQ). Intake
+commits a publish INTENT to `outbox`; a BullMQ relay claims the unpublished
+tail with `for update skip locked` and produces keyed by session_id. The
+claim is a `published_at is null` FLAG, not a high-water mark: ids are
+handed out before commit, so a slow transaction can commit id 7 after id 9
+is published and a watermark would step over it forever.
+
+T7.3 scrubber — `services/scrubber`, Python 3.12 under uv, containerised
+and started by `docker compose up -d --build` as the demo script says.
+confluent-kafka consumer, manual commits after the write, Pydantic v2
+models as the topic's written-down contract (`extra="forbid"`). Per
+message: drop bodies → run detect-secrets' regex plugins over what survives
+→ upsert `on conflict (insert_id) do nothing`. FastAPI /healthz (which
+reports the CONSUMER's state, not the web thread's) + /metrics.
+
+T7.4 drills — `scripts/pipeline-drills.mjs`, the pipeline's asserting layer.
+
+Plus: `kafka_consumer_lag`, `dlt_depth`, `scrubber_redactions_total` and
+`pipeline_event_to_pg_seconds` go from catalog `pending` to `live`, and the
+last two `pending` budget rows become real PromQL.
+
+## verifiers (at HEAD)
+
+- `pnpm check`: typecheck + lint + 214 api / 47 web / 121 core / 42
+  obs-admin tests + 54 scrubber pytest + ruff (check and format) + web &
+  obs-admin builds + metric-id grep + scripts:syntax. Exit 0.
+- `node scripts/pipeline-drills.mjs`: 22/22, exit 0.
+- `pnpm obs:acceptance`: 6/6, exit 0 — including "every Prometheus target is
+  up again — api=up, scrubber=up".
+- `pnpm ui-spec` (run inside obs-acceptance, obs stack down): 48/48.
+- `node --experimental-strip-types tools/pipeline-fixtures.ts`: 13 redaction
+  + 8 reduction + 3 stripping cases, both implementations agree.
+
+## the pipeline acceptance block, clause by clause
+
+1. **"an event POSTed to /events reaches Postgres through the topic within
+   5 s"** — drill 1: 640 ms measured end to end (POST → row visible),
+   asserted < 5 s. A second check pins that what landed IS what was posted;
+   the transport is invisible to the contract.
+2. **"a seeded fake AWS key in a session title is stored as
+   `[REDACTED:aws-key]` and increments `scrubber_redactions_total`"** —
+   drill 2, four checks: the stored payload contains the placeholder and
+   NOT the key; the body field never reached Postgres; `events.redactions`
+   reads 1; the counter advanced by exactly 1 (0 → 1). Seen red by making
+   the scrubber's redaction a no-op: 3 failures, exit 1.
+   The sentence is also true on the path session titles actually come from:
+   the transcript scan writes Postgres directly and never meets the
+   scrubber, so titles, branch names and tool_call file paths are redacted
+   at import with the same function (ingest.e2e "redacts a secret that
+   arrived in an AI-generated session title", seen red by reverting the two
+   call sites).
+3. **"broker stopped → outbox accumulates, drains on restart, zero loss"** —
+   drill 5, with the broker genuinely stopped (`docker compose stop
+   redpanda`): 5 posts all answered 202 (a broker outage is not an API
+   outage — that is what the outbox is for), 5 rows unpublished, drained
+   730 ms after the broker returned, all 5 in Postgres.
+4. **"poison message → DLT with provenance headers, partition keeps
+   flowing"** — drill 6: the bad message reaches `usage-events.drill.dlt`
+   in 524 ms carrying original_topic / original_partition / original_offset
+   / error, with the ORIGINAL bytes (`{"nope":true}`) rather than a
+   cleaned-up version, and an event posted afterwards lands in 116 ms.
+5. **"the same insertId fired from 10 workers → 1 row"** — drill 3: exactly
+   one of ten concurrent posts answered `deduped:false`, one events row,
+   one outbox row. Drill 4 covers the other half — the same message
+   delivered twice STRAIGHT TO THE TOPIC (bypassing the outbox's unique
+   index, so the consumer's idempotent write is what absorbs it) still
+   leaves one row.
+6. **"the TS (`TRANSPORT=direct`) and Python reduction implementations agree
+   on the shared JSON fixture"** — `fixtures/pipeline/*.json` is generated
+   by `tools/pipeline-fixtures.ts`, which runs BOTH implementations and
+   refuses to write when they disagree (seen red: 9 cases, exit 1). Both
+   sides replay it: `apps/api/test/parity.test.ts` and
+   `services/scrubber/tests/test_parity.py`, 24 cases each.
+7. **"after the demo script, every BullMQ failed queue is empty"** — drill
+   8, enumerated from the `bullmq_jobs_failed` series rather than a named
+   queue, and it fails if there are no series at all.
+8. **"Scrubber pytest suite green"** — 54 tests, ruff check + ruff format
+   clean, wired into `pnpm check` via `pnpm scrubber:check`.
+
+## metric catalog: pending → live
+
+- `kafka_consumer_lag{topic}` and `dlt_depth` are produced BY THE API's
+  admin client, not by the scrubber. The interesting case is a consumer
+  that isn't running, and a metric exported by the consumer disappears
+  exactly then. Drill 7 proves it: with the scrubber stopped and 5 events
+  posted, the API reported lag=5; after a restart the lag cleared in 1547
+  ms and all 5 events were stored. A group with no committed offset owes
+  the whole retained partition, not zero — reading librdkafka's sentinel as
+  an offset would report NEGATIVE lag for a fresh group.
+- `scrubber_redactions_total{secret_type}` carries a zero series per
+  detector, enumerated from `redact.py`'s PATTERNS at startup: a labelled
+  counter has no series until its first increment, and "no series" reads as
+  "no detector".
+- `pipeline_event_to_pg_seconds` is timed by the scrubber from the
+  `received_at` header the relay stamps with the outbox row's created_at —
+  only the consumer is present at the END of the journey, and only that
+  header tells it where the journey began. A message without the header is
+  left UNMEASURED rather than timed from the consume, which would report a
+  p95 of ~0 for a pipeline nobody measured.
+
+## budgets board vs direct PromQL (15 m window, live stack)
+
+Queries taken from the app's own `budget-queries.ts` module (imported, not
+regex-extracted — M5 rule), run against :9090, compared with the rendered
+board at :5174 (Playwright read, 0 console errors):
+
+  budget                             direct        target   verdict
+  api.query.warm.p95_ms              0.475 ms      5        PASS
+  api.query.cold.p95_ms              23.88 ms      100      PASS
+  api.events.p99_ms                  20.50 ms      25       PASS
+  api.error_rate_5xx                 0             0        PASS
+  node.eventloop_lag.p99_ms          40.37 ms      100      PASS
+  pg.pool.waiting.max                0             0        PASS
+  ingest.lag.max_s                   68.37 s       120      PASS
+  pipeline.event_to_pg.p95_s         0.92 s        5        PASS
+  kafka.consumer_lag.max             5             1000     PASS
+  queues.failed.max                  see below     0        FAIL → PASS
+  web.dom_nodes.scale_50_to_5k       offline       1.25     n/a (ui-spec)
+  web.script_ms.overview_1k_sessions offline       150      n/a (ui-spec)
+
+`queues.failed.max` read 100 during this session for a cause created by the
+session itself, not by the product: the dev API was restarted against a
+database that had not yet had migration 0004 applied, so every relay run
+failed with `relation "outbox" does not exist` until `pnpm migrate` was run
+(removeOnFail: 100 capped the pile at 100). The failed jobs were cleaned
+after the cause was fixed, and the row returns to PASS once the spike ages
+out of the window. Worth keeping in the record: the live smoke found a
+missing migration that no test could, because every test migrates its own
+database.
+
+## what the adversarial review caught
+
+(filled in below by the M6 review pass, before the gate is flipped)

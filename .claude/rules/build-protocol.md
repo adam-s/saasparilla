@@ -2,9 +2,11 @@
 
 ## Current milestone
 
-**M5 PASSED** (2026-08-12). **M6 next**: Kafka + Python scrubber, the
-redaction test, catalog pending→live. Update this pointer at every
-transition; it is the resume anchor after compaction.
+**M6 BUILT, GATE NOT FLIPPED** (2026-08-13): T7.1–T7.4 + the catalog flip
+are committed with evidence in gates/M6.txt; the adversarial review round
+is the only step left. **M7 next**: Airbyte + Dagster ELT (T8.1–T8.3).
+Update this pointer at every transition; it is the resume anchor after
+compaction.
 
 ## Session ritual (after every resume/compaction, before new work)
 
