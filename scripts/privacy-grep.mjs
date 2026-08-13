@@ -163,8 +163,20 @@ const PATTERNS = [
 /** Files whose content is not shipped prose and would drown the report. */
 const SKIP = /^(pnpm-lock\.yaml|.*\.(png|jpg|jpeg|gif|webp|woff2?|ico|pdf))$/;
 
+/** Tracked files AND untracked ones that are not gitignored.
+ *
+ *  `ls-files` alone lists only what is already committed, which means a brand
+ *  new file is invisible to this check until the commit that adds it has
+ *  happened — exactly one commit too late. Found the hard way: this script's
+ *  own first commit carried a real project name in a comment, passed `pnpm
+ *  check` because it was not yet tracked, and failed the very next run.
+ *
+ *  --others --exclude-standard adds the working tree without the ignored
+ *  noise, so the answer is "what a commit here would contain". */
 function trackedFiles() {
-  return git("ls-files", "-z").split("\0").filter(Boolean);
+  return git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    .split("\0")
+    .filter(Boolean);
 }
 
 /** Every blob that ever existed, deduped by oid. A file deleted three commits
@@ -209,7 +221,8 @@ function scan(where, content, names) {
       for (const name of names)
         // Word-bounded and case-insensitive, so a name embedded in a longer
         // identifier still matches. (No real example here — this file is
-        // scanned like every other, and an illustration would BE the leak.)
+        // scanned like every other, and an illustration would BE the leak. It
+        // is: an earlier draft named one and this check caught its own source.)
         if (
           new RegExp(`(?<![a-z0-9])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`, "i").test(
             line,
@@ -227,7 +240,7 @@ function scan(where, content, names) {
 
 const names = realProjectNames();
 
-console.log(`privacy-grep: ${HISTORY ? "FULL HISTORY" : "tracked files at HEAD"}`);
+console.log(`privacy-grep: ${HISTORY ? "FULL HISTORY" : "working tree (tracked + untracked, ignoring .gitignore)"}`);
 if (names === null)
   console.log(
     "  real-name check  SKIPPED — no ~/.claude/projects on this machine (expected in CI)",

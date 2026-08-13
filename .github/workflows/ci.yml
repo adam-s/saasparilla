@@ -1,24 +1,62 @@
-# M0 stub: install + check. Grows per docs/ci.md in M10 (services, shards,
-# size-limit, zizmor, ruff/pytest). Every gate stays a pnpm script that runs
-# locally first — no CI-only logic.
+# The pipeline lives in scripts/ci-local.mjs, not here.
+#
+# This file may only do two things: put a toolchain on the runner, and call
+# that script. Every actual step — services, install, migrate, check, harness —
+# is in the script, so the laptop and the runner execute the same code rather
+# than two descriptions of the same intent (docs/ci.md: "local == CI by
+# construction").
+#
+# `scripts/ci-parity.mjs` runs INSIDE ci-local and fails the build if this file
+# ever grows a second `run:` step. That is deliberate: the rule is enforced by
+# the pipeline it describes, so it cannot be quietly dropped.
+#
+# Actions are pinned to commit SHAs, not tags. The tj-actions/changed-files
+# compromise (CVE-2025-30066) hit ~23k repos through a moved tag, and pinning
+# was the complete mitigation.
 name: ci
+
 on:
   push:
     branches: [main]
   pull_request:
 
+# Least privilege at the top, granted per job. Nothing here needs write.
 permissions: {}
 
+concurrency:
+  # Cancel superseded PR runs; NEVER cancel on main — a cancelled main run
+  # leaves a commit whose state nothing verified.
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  check:
+  ci:
+    # 2 vCPU / 8 GB on a private repo. Postgres + Redis + the suites fit; the
+    # Kafka drills do not, and are not part of this gate.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No token left behind in .git/config for later steps to reuse.
+          persist-credentials: false
+
+      # Must precede setup-node: setup-node's pnpm cache shells out to
+      # `pnpm store path`, which needs pnpm to already exist. Version comes
+      # from package.json's packageManager field — one source of truth.
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
-      - run: node scripts/assert-harness.mjs
+
+      # The scrubber, the Dagster pipeline and the Airbyte connector all run
+      # their pytest and ruff inside `pnpm check`.
+      - uses: astral-sh/setup-uv@ae62891fec2bb8e7d6c99fc78c9fec3a63790f8d # v10.0.0
+        with:
+          enable-cache: true
+
+      - run: node scripts/ci-local.mjs

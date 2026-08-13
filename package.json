@@ -30,7 +30,9 @@
     "elt:acceptance": "node scripts/elt-acceptance.mjs",
     "connector:check": "cd connectors/source-saasparilla && uv run --quiet pytest -q && uv run --quiet ruff check . && uv run --quiet ruff format --check .",
     "privacy": "node scripts/privacy-grep.mjs",
-    "privacy:history": "node scripts/privacy-grep.mjs --history"
+    "privacy:history": "node scripts/privacy-grep.mjs --history",
+    "ci-local": "node scripts/ci-local.mjs",
+    "ci-parity": "node scripts/ci-parity.mjs"
   },
   "pnpm": {
     "//": "The Kafka client is a librdkafka binding; without its install script there is no addon to load.",
@@ -41,6 +43,7 @@
   "devDependencies": {
     "autocannon": "8.0.0",
     "core": "workspace:*",
-    "playwright": "1.62.1"
+    "playwright": "1.62.1",
+    "yaml": "2.9.0"
   }
 }
