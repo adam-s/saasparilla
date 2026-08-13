@@ -116,6 +116,8 @@ describe("the obs-admin PromQL", () => {
     // measuring a blended all-route histogram — 0.96 ms on the tile against
     // 9.87 ms on the budget row, same id, same page. A tile may carry a
     // budget's status ring only if it queries what the budget queries.
+    const withBudget = TILES.filter((t) => t.budget !== undefined && promqlOf(t.budget) !== null)
+    expect(withBudget.length, "no tile names a promql budget — this would be vacuous").toBeGreaterThan(0)
     const metricsIn = (expr: string): Set<string> =>
       new Set(
         [...expr.matchAll(/\b([a-z_][a-z0-9_]{4,})\b(?!\s*\()/gi)]

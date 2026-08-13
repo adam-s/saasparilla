@@ -604,22 +604,35 @@ async function run() {
     await page.waitForTimeout(600);
     const collapsed = await page.evaluate(() => {
       const rail = document.querySelector('[data-slot="sidebar-container"]');
-      const width = rail?.getBoundingClientRect().width ?? 0;
-      const shown = [...document.querySelectorAll('[data-slot="sidebar"] [data-sidebar="menu-button"]')]
-        .filter((row) => row.getBoundingClientRect().width > 0);
+      const railBox = rail?.getBoundingClientRect() ?? { x: 0, width: 0 };
+      // EVERY leaf element in the rail, not just menu buttons: scoping this to
+      // one class is how the footer's "Synced 23s ago" ran 9 px past the edge
+      // while the check reported zero. A check named "nothing" must look at
+      // everything.
+      const leaves = [...(rail?.querySelectorAll("*") ?? [])].filter((el) => {
+        const b = el.getBoundingClientRect();
+        return b.width > 0 && b.height > 0 && el.children.length === 0;
+      });
       return {
-        width,
-        overflowing: shown.filter((row) => {
-          const b = row.getBoundingClientRect();
-          return b.x + b.width > width + 1;
-        }).length,
+        width: railBox.width,
+        scanned: leaves.length,
+        overflowing: leaves
+          .filter((el) => {
+            const b = el.getBoundingClientRect();
+            return b.x + b.width > railBox.x + railBox.width + 1;
+          })
+          .map((el) => (el.textContent ?? el.tagName).trim().slice(0, 24)),
       };
     });
     record(
-      `nothing spills out of the collapsed icon rail (${Math.round(collapsed.width)} px)`,
-      // The width guard keeps this from passing while the rail is still open.
-      collapsed.width > 0 && collapsed.width < 120 && collapsed.overflowing === 0,
-      `${collapsed.overflowing} rows past the edge`
+      `nothing spills out of the collapsed icon rail (${Math.round(collapsed.width)} px, ${collapsed.scanned} elements)`,
+      // The width guard keeps this from passing while the rail is still open;
+      // the scanned count keeps it from passing on an empty query.
+      collapsed.width > 0 &&
+        collapsed.width < 120 &&
+        collapsed.scanned > 3 &&
+        collapsed.overflowing.length === 0,
+      collapsed.overflowing.length > 0 ? `past the edge: ${collapsed.overflowing.join(", ")}` : ""
     );
     await page.close();
   }

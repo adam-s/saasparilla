@@ -102,7 +102,23 @@ describe("BudgetsBoard", () => {
 
     // 4 budgets, 2 of them measurable here: one passes, one fails. The offline
     // and pending rows must not be counted either way.
-    await waitFor(() => expect(screen.getByText("1 of 2 passing")).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(/1 of 2 passing/)).toBeInTheDocument())
+    expect(screen.queryByText(/unmeasured/)).not.toBeInTheDocument()
+  })
+
+  it("says how many budgets went UNMEASURED rather than shrinking the denominator", async () => {
+    // A promql budget whose query returns nothing is a gap in coverage, not a
+    // pass. Filtering it out of "N of M" let a quiet window read "1 of 1
+    // passing" while another budget was being checked by nobody.
+    stubProm({
+      budgets: { "api.query.warm.p95_ms": 50, "pg.pool.waiting.max": 0 },
+      prom: [{ match: "pg_pool_waiting", value: 0 }], // warm p95 answers nothing
+    })
+    renderWithProviders(<BudgetsBoard />)
+
+    const row = await rowFor("api.query.warm.p95_ms")
+    await waitFor(() => expect(row.dataset.verdict).toBe("nodata"))
+    expect(screen.getByText(/1 of 1 passing · 1 unmeasured/)).toBeInTheDocument()
   })
 
   it("shows its own error when the API is down, and says the rest still works", async () => {

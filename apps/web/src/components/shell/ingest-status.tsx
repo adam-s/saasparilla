@@ -27,8 +27,16 @@ function Line({ tone, text }: { tone: "ok" | "bad" | "muted"; text: string }) {
       }`}
       data-slot="ingest-status"
     >
-      {tone === "ok" ? <CircleCheckIcon className="size-3.5" /> : <CircleAlertIcon className="size-3.5" />}
-      <span>{text}</span>
+      {tone === "ok" ? (
+        <CircleCheckIcon className="size-3.5 shrink-0" />
+      ) : (
+        <CircleAlertIcon className="size-3.5 shrink-0" />
+      )}
+      {/* The icon alone carries the state in the 66 px icon rail, where this
+          text otherwise ran 9 px past the edge; title keeps it reachable. */}
+      <span className="truncate group-data-[collapsible=icon]:hidden" title={text}>
+        {text}
+      </span>
     </p>
   )
 }

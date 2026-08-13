@@ -33,7 +33,7 @@ Every command each skill names was run green before commit.
 
 ## verifiers (at HEAD)
 
-- `pnpm check`: typecheck + lint + 168 api / 47 web / 121 core / 37
+- `pnpm check`: typecheck + lint + 168 api / 47 web / 121 core / 43
   obs-admin tests + web & obs-admin builds + metric-id grep + a new
   `scripts:syntax` gate. Exit 0.
 - `pnpm ui-spec` (production preview + live API): 48/48, exit 0.
@@ -282,6 +282,15 @@ had not, four of them fixed here:
   trigger, not the mechanism. The header now appends "N unmeasured", so a
   quiet window reads "5 of 5 passing · 3 unmeasured" instead of implying
   full coverage.
+
+A fifth, tightly scoped pass then confirmed all four verifiers at HEAD and
+approved the flip. Two of its items were closed first: the collapsed-rail
+check scanned only menu buttons while claiming "nothing" spills, so it
+reported zero while the footer's "Synced 23s ago" ran 9 px past the edge —
+it now scans every leaf element in the rail and was seen red naming that
+exact text; and the two review-4 formatting fixes shipped untested, so
+format.test.ts and a board header case now pin them, both seen red
+against the unfixed code.
 
 Not fixed, carried to M6: on 6 h and 24 h windows `api.error_rate_5xx`
 and `queues.failed.max` still show historical damage from this build
