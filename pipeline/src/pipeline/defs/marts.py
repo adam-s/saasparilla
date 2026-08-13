@@ -7,9 +7,14 @@ Two rules the whole design serves:
   re-running it is a no-op on the row set. Incrementing would make a
   double-run silently double the numbers — the failure that cannot be
   detected from the mart alone.
-* **The mart must agree with the query API.** Every aggregate below is the
-  same expression `apps/api/src/query/metrics.catalog.ts` uses, and
-  `scripts/elt-acceptance.mjs` asserts the equality against a live /query.
+* **The mart must agree with the query API where they overlap.** The token,
+  cost, session-count and tool-call aggregates are the same expressions
+  `apps/api/src/query/metrics.catalog.ts` uses, and
+  `scripts/elt-acceptance.mjs` asserts that equality against a live /query.
+  Three columns have NO catalog counterpart and are mart-only by design —
+  `duration_ms_sum`, `duration_ms_p95`, and the split of tokens into input
+  and output (the catalog exposes only their sum). Saying "every aggregate
+  matches" would have been a claim three columns could not honour.
   A mart that drifts from the query path is worse than no mart: the
   dashboard would show two different truths depending on which one answered.
 
@@ -27,7 +32,6 @@ copy is faithful" reduces to.
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
 
 import dagster as dg
 import psycopg
@@ -97,15 +101,30 @@ select
   date_trunc('day', started_at at time zone 'UTC')::date as day,
   project_id,
   count(*)                          as sessions,
-  sum(input_tokens)                 as input_tokens,
-  sum(output_tokens)                as output_tokens,
-  sum(cache_read_tokens)            as cache_read_tokens,
-  sum(cache_creation_tokens)        as cache_creation_tokens,
+  -- coalesce per ROW, not per column: the API computes
+  -- sum(input_tokens + output_tokens) and this mart stores the two sums
+  -- separately, which diverge the moment one column is NULL and the other
+  -- is not. `public` declares them NOT NULL; Airbyte's landed copy makes
+  -- EVERY column nullable, so the guarantee does not survive the trip and
+  -- the mart restores it explicitly (M7 review).
+  sum(coalesce(input_tokens, 0))         as input_tokens,
+  sum(coalesce(output_tokens, 0))        as output_tokens,
+  sum(coalesce(cache_read_tokens, 0))    as cache_read_tokens,
+  sum(coalesce(cache_creation_tokens, 0)) as cache_creation_tokens,
   -- sum() over all-NULL returns NULL, which is the app's rule: a session
   -- whose model has no published price costs null, never 0 (01-domain.md).
   sum(est_cost_usd)                 as est_cost_usd
 from {sessions}
-where started_at >= %s::date and started_at < (%s::date + interval '1 day')
+-- The window is pinned to UTC exactly like the day LABEL above. Comparing
+-- the timestamptz to a bare date parameter would promote it using the
+-- SESSION TimeZone: under PGTZ=America/New_York this partition selected 61
+-- rows spanning two UTC days, wrote 5 of them into a neighbouring partition
+-- whose DELETE never ran, and under-reported the day. Correctness by
+-- ambient config is not correctness.
+-- (No literal placeholder token in this comment: psycopg counts them
+-- lexically, comments included.)
+where started_at >= (%s::date)::timestamp at time zone 'UTC'
+  and started_at <  ((%s::date + interval '1 day')::timestamp at time zone 'UTC')
 group by 1, 2
 """
 
@@ -121,7 +140,16 @@ select
   -- Within the partition only; percentiles do not merge across days.
   percentile_cont(0.95) within group (order by duration_ms)::int as duration_ms_p95
 from {tool_calls}
-where started_at >= %s::date and started_at < (%s::date + interval '1 day')
+-- The window is pinned to UTC exactly like the day LABEL above. Comparing
+-- the timestamptz to a bare date parameter would promote it using the
+-- SESSION TimeZone: under PGTZ=America/New_York this partition selected 61
+-- rows spanning two UTC days, wrote 5 of them into a neighbouring partition
+-- whose DELETE never ran, and under-reported the day. Correctness by
+-- ambient config is not correctness.
+-- (No literal placeholder token in this comment: psycopg counts them
+-- lexically, comments included.)
+where started_at >= (%s::date)::timestamp at time zone 'UTC'
+  and started_at <  ((%s::date + interval '1 day')::timestamp at time zone 'UTC')
 group by 1, 2
 """
 
@@ -196,14 +224,3 @@ def mart_tool_stats(context: AssetExecutionContext) -> dg.MaterializeResult:
     return dg.MaterializeResult(
         metadata={"rows": rows, "day": day, "source": source_table("tool_calls")}
     )
-
-
-def partition_keys_between(start: str, end: str) -> list[str]:
-    """Inclusive day list — used by the acceptance script's backfill."""
-    return [
-        key
-        for key in daily.get_partition_keys()
-        if datetime.fromisoformat(start)
-        <= datetime.fromisoformat(key)
-        <= datetime.fromisoformat(end)
-    ]

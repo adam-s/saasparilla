@@ -196,3 +196,42 @@ def test_the_mart_is_identical_in_either_mode(conn: psycopg.Connection, database
     os.environ["ELT_SOURCE_SCHEMA"] = "public"
     assert from_warehouse == from_app
     assert from_app[0] != [], "both modes produced nothing — the comparison proved nothing"
+
+
+def test_the_partition_window_is_utc_regardless_of_the_session_timezone(
+    conn: psycopg.Connection, database: str
+) -> None:
+    """The window must be pinned to UTC exactly like the day label.
+
+    `started_at >= %s::date` promotes the date using the SESSION TimeZone, so
+    under a non-UTC session the window and the label disagree: rows leak into
+    a neighbouring partition whose DELETE never ran, and the day under-reports.
+    Found by the M7 review; this pins the fix against the ambient config that
+    was silently making it correct.
+    """
+    seed(conn, day=DAY)
+    # 23:30 UTC on the partition day — inside the UTC day, but on the NEXT
+    # local day for any zone east of UTC and the PREVIOUS one for zones west.
+    edge = datetime.fromisoformat(DAY).replace(tzinfo=timezone.utc) + timedelta(
+        hours=23, minutes=30
+    )
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            """insert into sessions (id, project_id, started_at, ended_at, turn_count,
+                   input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                   est_cost_usd, model)
+               values (%s, %s, %s, %s, 1, 7, 3, 0, 0, 0.5, 'claude-opus-5')""",
+            ("99999999-0000-4000-8000-000000000001", "-demo-proj", edge, edge),
+        )
+
+    for session_tz in ("UTC", "America/New_York", "Asia/Tokyo"):
+        with psycopg.connect(database) as tz_conn:
+            with tz_conn.cursor() as cur:
+                cur.execute(f"set time zone '{session_tz}'")
+            materialize(tz_conn, DAY)
+            with tz_conn.cursor() as cur:
+                cur.execute(
+                    "select day::text, sessions from analytics.mart_daily_usage order by day"
+                )
+                rows_out = cur.fetchall()
+        assert rows_out == [(DAY, 4)], f"session tz {session_tz} changed the partition: {rows_out}"

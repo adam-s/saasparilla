@@ -23,6 +23,10 @@ import { ROOT, parseArgs } from "./lib/obs.mjs";
 
 const args = parseArgs();
 const MODE = args.get("mode") ?? "public";
+/** A fresh sync lands the watermark within seconds; this bounds "fresh"
+ *  loosely enough for a busy machine and tightly enough to notice a sync
+ *  that stopped. */
+const FRESHNESS_LIMIT_S = 900;
 const API = args.get("api") ?? "http://localhost:3001";
 if (MODE !== "public" && MODE !== "analytics") {
   console.error(`elt-acceptance: --mode must be public or analytics, got '${MODE}'`);
@@ -85,6 +89,19 @@ async function clauseRawRowsExist() {
     );
     return;
   }
+  // "rows appear after ONE sync" means this clause has to RUN one. Asserting
+  // against whatever a previous session happened to leave behind is how a
+  // sync that stopped a week ago scores green: the gap check below is
+  // structurally blind above the copy's own watermark, so without a fresh
+  // sync nothing here can see staleness at all (M7 review, B2).
+  log("   running a sync so this clause is about a sync");
+  const synced = await run("node", ["scripts/airbyte-setup.mjs", "--sync", "--json"]);
+  record(
+    "a sync ran to completion",
+    synced.code === 0,
+    synced.code === 0 ? (JSON.parse(synced.out).sync?.status ?? "") : synced.out.slice(-200),
+  );
+
   const counts = await psql(
     "select (select count(*) from analytics.raw_sessions) || ' ' || " +
       "(select count(*) from analytics.raw_tool_calls)",
@@ -121,6 +138,22 @@ async function clauseRawRowsExist() {
       below > 0 && missing === 0,
       `${below - missing}/${below} present`,
     );
+
+    // …and the watermark itself is recent. The gap check above cannot see
+    // rows ABOVE the watermark, so on its own it calls a week-stale copy
+    // perfect. This is the half that notices the sync stopped.
+    const lagSeconds = Number(
+      await psql(
+        `select coalesce(extract(epoch from ` +
+          `(select max(${cursor}) from public.${table}) - ` +
+          `(select max(${cursor}) from analytics.raw_${table})), 0)::int`,
+      ),
+    );
+    record(
+      `the ${table} copy is fresh, not merely gap-free`,
+      lagSeconds < FRESHNESS_LIMIT_S,
+      `${lagSeconds}s behind the app schema (limit ${FRESHNESS_LIMIT_S}s)`,
+    );
   }
 }
 
@@ -128,9 +161,13 @@ async function clauseRawRowsExist() {
  *  idempotent merely by being empty (an all-zero backfill re-runs identically
  *  and proves nothing). */
 async function busiestWeek() {
+  // From the table the marts actually read: in analytics mode, choosing the
+  // week from the app schema would pick a window the mart's source may not
+  // even cover.
+  const table = MODE === "analytics" ? "analytics.raw_sessions" : "public.sessions";
   const day = await psql(
     "select to_char(date_trunc('day', started_at at time zone 'UTC'), 'YYYY-MM-DD') as d " +
-      "from sessions group by 1 order by count(*) desc limit 1",
+      `from ${table} group by 1 order by count(*) desc limit 1`,
   );
   const days = [];
   for (let offset = 0; offset < 7; offset += 1) {
@@ -144,11 +181,14 @@ async function busiestWeek() {
 const martSnapshot = () =>
   psql(
     "select md5(string_agg(row, '|' order by row)) from (" +
+      // EVERY column: a hash that omits one cannot see non-determinism in it.
       "  select day::text || ':' || project_id || ':' || sessions || ':' || input_tokens || ':' || " +
-      "         output_tokens || ':' || coalesce(est_cost_usd::text, 'null') as row" +
+      "         output_tokens || ':' || cache_read_tokens || ':' || cache_creation_tokens || ':' || " +
+      "         coalesce(est_cost_usd::text, 'null') as row" +
       "  from analytics.mart_daily_usage" +
       "  union all" +
-      "  select day::text || ':' || tool_name || ':' || calls || ':' || errors || ':' || duration_ms_sum" +
+      "  select day::text || ':' || tool_name || ':' || calls || ':' || errors || ':' || " +
+      "         duration_ms_sum || ':' || coalesce(duration_ms_p95::text, 'null')" +
       "  from analytics.mart_tool_stats" +
       ") s",
   );
@@ -252,6 +292,23 @@ async function clauseMartEqualsQueryTime(days) {
     if (api.tokens !== Number(tokens))
       mismatches.push(`${day}: tokens mart ${tokens} vs api ${api.tokens}`);
   }
+  // EQUALITY, not containment. Iterating the mart and looking each day up in
+  // /query is a subset check: a day present in /query and MISSING from the
+  // mart is never visited, so an un-materialized partition passes silently.
+  // The M7 review proved it by deleting a day and watching every clause-3
+  // check still report PASS.
+  const martDays = new Set(martDaily.map((line) => line.split(":")[0]));
+  const apiDays = new Set(byDay.keys());
+  const onlyApi = [...apiDays].filter((day) => !martDays.has(day));
+  const onlyMart = [...martDays].filter((day) => !apiDays.has(day));
+  record(
+    "the mart and /query cover exactly the same days",
+    onlyApi.length === 0 && onlyMart.length === 0,
+    onlyApi.length + onlyMart.length === 0
+      ? `${martDays.size} days both sides`
+      : `only in /query: ${onlyApi.join(",") || "none"}; only in mart: ${onlyMart.join(",") || "none"}`,
+  );
+
   record(
     `every mart day matches /query totals (${martDaily.length} days)`,
     mismatches.length === 0,
@@ -299,12 +356,56 @@ async function clauseMartEqualsQueryTime(days) {
     martSingle.length > 0 && single_mismatches.length === 0,
     single_mismatches.slice(0, 3).join(" | "),
   );
+
+  // mart_tool_stats was inside the idempotency hash but had never been
+  // compared to the API at all — a whole mart could have been wrong and both
+  // other clauses would still pass (M7 review).
+  const tools = await queryApi({
+    metrics: ["tools.calls"],
+    groupBy: "tool",
+    timeDimension: window,
+  });
+  const apiTools = new Map(
+    (tools.rows ?? []).map((row) => [`${row.ts}:${row.group}`, Number(row["tools.calls"])]),
+  );
+  const martTools = (
+    await psql(
+      "select day::text || ':' || tool_name || ':' || calls " +
+        `from analytics.mart_tool_stats where day between '${days[0]}'::date and '${days[6]}'::date`,
+    )
+  )
+    .split("\n")
+    .filter((line) => line.trim() !== "");
+  const toolMismatch = martTools.filter((line) => {
+    const [day, tool, calls] = line.split(":");
+    return apiTools.get(`${day}:${tool}`) !== Number(calls);
+  });
+  record(
+    `mart_tool_stats matches /query tools.calls (${martTools.length} rows)`,
+    martTools.length > 0 && toolMismatch.length === 0 && apiTools.size === martTools.length,
+    toolMismatch.slice(0, 2).join(" | ") || `api ${apiTools.size} rows vs mart ${martTools.length}`,
+  );
 }
 
 // ---------------------------------------------------------------- main
 
 try {
   log(`mode: ${MODE} (marts read ${MODE === "analytics" ? "analytics.raw_*" : "the app schema"})`);
+  // Prove the mode reached the subprocess. Because the warehouse copy is
+  // faithful, an analytics run whose env var failed to propagate would report
+  // an identical, entirely green result while having read the app schema —
+  // the run would be asserting nothing about Airbyte at all (M7 review).
+  const resolved = await run(
+    "uv",
+    ["run", "--quiet", "python", "-c", "from pipeline.defs.marts import source_table; print(source_table('sessions'))"],
+    { cwd: `${ROOT}/pipeline`, env: { ...process.env, ELT_SOURCE_SCHEMA: MODE } },
+  );
+  const expected = MODE === "analytics" ? 'analytics."raw_sessions"' : 'public."sessions"';
+  record(
+    `the marts really read ${expected} in ${MODE} mode`,
+    resolved.out.includes(expected),
+    resolved.out.trim().split("\n").pop(),
+  );
   await clauseRawRowsExist();
   const days = await busiestWeek();
   await clauseBackfillIsIdempotent(days);

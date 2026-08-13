@@ -116,7 +116,6 @@ def test_read_maps_metric_ids_to_column_names(monkeypatch: pytest.MonkeyPatch) -
                 "rows": [
                     {
                         "ts": "2026-07-19",
-                        "group": "demo",
                         "sessions.count": 3,
                         "tokens.total": 100,
                         "cost.estimated": 1.5,
@@ -132,13 +131,7 @@ def test_read_maps_metric_ids_to_column_names(monkeypatch: pytest.MonkeyPatch) -
         )
     )
     assert records == [
-        {
-            "ts": "2026-07-19",
-            "project": "demo",
-            "sessions_count": 3,
-            "tokens_total": 100,
-            "cost_estimated": 1.5,
-        }
+        {"ts": "2026-07-19", "sessions_count": 3, "tokens_total": 100, "cost_estimated": 1.5}
     ]
     assert subject.state == {"ts": "2026-07-19"}
 
@@ -164,3 +157,67 @@ def test_a_failed_request_raises_rather_than_syncing_silence(
         list(
             stream().read_records(sync_mode="full_refresh", stream_slice={"start": "x", "end": "x"})
         )
+
+
+def test_every_record_in_a_slice_has_a_distinct_primary_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The defect the M7 review found, pinned.
+
+    An earlier version grouped by project and keyed on (ts, project). /query
+    labels rows with the leaf directory name and 27 projects here are named
+    "1", so a dedup destination dropped 22 of 30 records for 2026-07-14. A
+    connector must never emit two records in one slice that share its
+    declared primary key.
+    """
+    monkeypatch.setattr(
+        requests,
+        "post",
+        lambda url, **kw: FakeResponse(
+            # What a grouped query returns: several rows, same day, same label.
+            {
+                "rows": [
+                    {"ts": "2026-07-14", "group": "1", "sessions.count": 2},
+                    {"ts": "2026-07-14", "group": "1", "sessions.count": 3},
+                    {"ts": "2026-07-14", "group": "1", "sessions.count": 5},
+                ]
+            }
+        ),
+    )
+    # Loud, not lossy: the stream refuses rather than emitting three records
+    # a dedup destination would collapse into one.
+    with pytest.raises(ValueError, match="cannot represent more than one row per day"):
+        list(
+            stream().read_records(
+                sync_mode="incremental", stream_slice={"start": "2026-07-14", "end": "2026-07-14"}
+            )
+        )
+
+
+def test_the_request_does_not_group_by_a_dimension_it_cannot_key_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = {}
+
+    def capture(url: str, **kwargs: Any) -> FakeResponse:
+        sent.update(kwargs.get("json", {}))
+        return FakeResponse({"rows": []})
+
+    monkeypatch.setattr(requests, "post", capture)
+    list(stream().read_records(sync_mode="full_refresh", stream_slice={"start": "a", "end": "a"}))
+    assert "groupBy" not in sent
+
+
+def test_a_normal_day_yields_exactly_one_record_with_a_unique_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        requests,
+        "post",
+        lambda url, **kw: FakeResponse({"rows": [{"ts": "2026-07-14", "sessions.count": 10}]}),
+    )
+    records = list(
+        stream().read_records(sync_mode="incremental", stream_slice={"start": "a", "end": "a"})
+    )
+    keys = [tuple(record[field] for field in DailyUsage.primary_key) for record in records]
+    assert len(keys) == len(set(keys)) == 1

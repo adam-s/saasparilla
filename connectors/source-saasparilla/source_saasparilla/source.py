@@ -37,14 +37,27 @@ SLICE = timedelta(days=1)
 
 
 class DailyUsage(Stream, IncrementalMixin):
-    """Per-day, per-project usage, straight from POST /query.
+    """Daily TOTALS, straight from POST /query. One row per day.
 
-    Cursor is the bucket date. Incremental append+dedup downstream keys on
-    (ts, project) — the same shape the Postgres source uses, so the two
-    connectors land comparably.
+    Deliberately not grouped by project, and this is the connector's most
+    important design decision:
+
+    `groupBy: project` labels each row with the project's leaf directory
+    name and exposes no id (DECISIONS 2026-08-12 M3 — grouping is BY id,
+    labelling is by name). Those names collide: 27 projects on the
+    maintainer's machine are named "1", and 2026-07-14 alone returns 23
+    rows sharing that label. A per-project stream here would therefore have
+    NO primary key it could honestly declare — an earlier version keyed on
+    (ts, project) and an `incremental_deduped_history` destination silently
+    dropped 22 of 30 records for that day (53 of 168 sessions). Found by
+    the M7 review.
+
+    A connector must not claim a key its source cannot supply. Per-project
+    analysis is served by the OTHER connector: `analytics.raw_sessions`
+    carries real `project_id` values from the Postgres source.
     """
 
-    primary_key = ["ts", "project"]
+    primary_key = ["ts"]
     cursor_field = "ts"
 
     def __init__(self, api_url: str, start_date: str, timeout: int = 30) -> None:
@@ -73,15 +86,6 @@ class DailyUsage(Stream, IncrementalMixin):
             "additionalProperties": True,
             "properties": {
                 "ts": {"type": "string", "format": "date"},
-                "project": {
-                    "type": ["string", "null"],
-                    "description": (
-                        "Display LABEL, not the project id: /query groups by id and labels "
-                        "rows with the leaf directory name, and leaf names collide (27 "
-                        "projects on the maintainer's machine are named '1'). Do not join "
-                        "on this — it is for reading, not for keys."
-                    ),
-                },
                 "sessions_count": {"type": ["number", "null"]},
                 "tokens_total": {"type": ["number", "null"]},
                 "cost_estimated": {"type": ["number", "null"]},
@@ -119,7 +123,8 @@ class DailyUsage(Stream, IncrementalMixin):
             f"{self._api_url}/query",
             json={
                 "metrics": ["sessions.count", "tokens.total", "cost.estimated"],
-                "groupBy": "project",
+                # No groupBy: see the class docstring. The API cannot supply a
+                # project key, so this stream does not pretend to have one.
                 "timeDimension": {
                     "granularity": "day",
                     "start": stream_slice["start"],
@@ -130,10 +135,20 @@ class DailyUsage(Stream, IncrementalMixin):
             timeout=self._timeout,
         )
         response.raise_for_status()
-        for row in response.json().get("rows", []):
+        rows = response.json().get("rows", [])
+        # One row per day is the invariant this stream's primary key rests on.
+        # If the API ever returns more (a groupBy creeping back in, a new
+        # dimension), emitting them all under PK=[ts] would let a dedup
+        # destination drop all but one — silently, which is exactly how the
+        # earlier per-project version lost 22 of 30 records. Fail loudly.
+        if len(rows) > 1:
+            raise ValueError(
+                f"/query returned {len(rows)} rows for {stream_slice['start']}; this stream "
+                "keys on ts alone and cannot represent more than one row per day"
+            )
+        for row in rows:
             record = {
                 "ts": row.get("ts"),
-                "project": row.get("group"),
                 # Metric ids carry dots; column names should not. Renamed
                 # once, here, so every downstream consumer sees one spelling.
                 "sessions_count": row.get("sessions.count"),

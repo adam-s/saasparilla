@@ -110,9 +110,21 @@ const fail = (message) => {
  *  identically-named source on every run is how a local instance ends up with
  *  nine of everything and a sync you cannot attribute. */
 async function findOrCreate(collection, name, create) {
-  const existing = await api(`/${collection}?workspaceIds=${workspaceId}&limit=100`);
-  const match = (existing.data ?? []).find((item) => item.name === name);
-  if (match !== undefined) return { ...match, reused: true };
+  // PAGINATED: a single limit=100 page silently "finds nothing" past the
+  // hundredth item and creates a duplicate — defeating the convergence this
+  // function exists for (M7 review). Walk until a short page.
+  const PAGE = 100;
+  let offset = 0;
+  for (;;) {
+    const page = await api(
+      `/${collection}?workspaceIds=${workspaceId}&limit=${PAGE}&offset=${offset}`,
+    );
+    const items = page.data ?? [];
+    const match = items.find((item) => item.name === name);
+    if (match !== undefined) return { ...match, reused: true };
+    if (items.length < PAGE) break;
+    offset += PAGE;
+  }
   return { ...(await api(`/${collection}`, { method: "POST", body: create() })), reused: false };
 }
 

@@ -1,61 +1,62 @@
-# pipeline
+# pipeline — the Dagster ELT project
 
-## Getting started
+Two daily-partitioned marts (`analytics.mart_daily_usage`,
+`analytics.mart_tool_stats`) plus the Airbyte connections, loaded as assets
+so one graph shows ingestion and transformation together.
 
-### Installing dependencies
+Root-level rather than under `services/` because IMPLEMENTATION §T8.2 and the
+runbook name this path; see AGENTS.md §Layout.
 
-**Option 1: uv**
+## The two modes
 
-Ensure [`uv`](https://docs.astral.sh/uv/) is installed following their [official documentation](https://docs.astral.sh/uv/getting-started/installation/).
+`ELT_SOURCE_SCHEMA` decides where the marts read from, and it is the gate's
+"mart tests run in either mode":
 
-Create a virtual environment, and install the required dependencies using _sync_:
+| value | marts read | needs |
+| --- | --- | --- |
+| `public` (default) | the app schema directly | Postgres only |
+| `analytics` | `analytics.raw_*`, Airbyte's synced copy | a completed sync |
+
+The SQL is identical either way — only the `FROM` changes. That equality is
+the whole claim "the warehouse copy is faithful" reduces to, and
+`tests/test_marts.py` asserts the two modes produce byte-identical marts.
+
+In `analytics` mode the marts also declare Dagster deps on the Airbyte
+stream assets, so `AutomationCondition.eager()` has a real upstream. In
+`public` mode they declare none — otherwise the graph would fail to load on
+a machine with no Airbyte.
+
+## Running
 
 ```bash
 uv sync
+uv run dg dev                     # UI on :3000
+uv run dg list defs               # marts only, unless .env has Airbyte creds
 ```
 
-Then, activate the virtual environment:
+`.env` (gitignored) needs `AIRBYTE_CLIENT_ID`, `AIRBYTE_CLIENT_SECRET` **and
+`AIRBYTE_WORKSPACE_ID`** before the Airbyte assets appear — all three, or
+`airbyte_ingest.py` contributes nothing. Fill them from
+`abctl local credentials`.
 
-| OS | Command |
-| --- | --- |
-| MacOS | ```source .venv/bin/activate``` |
-| Windows | ```.venv\Scripts\activate``` |
-
-**Option 2: pip**
-
-Install the python dependencies with [pip](https://pypi.org/project/pip/):
+Materialize one partition without the UI:
 
 ```bash
-python3 -m venv .venv
+ELT_SOURCE_SCHEMA=public uv run python -c \
+  "from pipeline.defs.marts import materialize_daily_usage; materialize_daily_usage('2026-07-20')"
 ```
 
-Then activate the virtual environment:
+## Tests
 
-| OS | Command |
-| --- | --- |
-| MacOS | ```source .venv/bin/activate``` |
-| Windows | ```.venv\Scripts\activate``` |
+`uv run pytest` — a throwaway database built from the real
+`apps/api/migrations/*.sql`, so the SQL under test is the SQL that ships.
+Runs inside `pnpm check` as `pnpm pipeline:check`.
 
-Install the required dependencies:
+## Two things that will bite
 
-```bash
-pip install -e ".[dev]"
-```
-
-### Running Dagster
-
-Start the Dagster UI web server:
-
-```bash
-dg dev
-```
-
-Open http://localhost:3000 in your browser to see the project.
-
-## Learn more
-
-To learn more about this template and Dagster in general:
-
-- [Dagster Documentation](https://docs.dagster.io/)
-- [Dagster University](https://courses.dagster.io/)
-- [Dagster Slack Community](https://dagster.io/slack)
+- **The mart's day is a UTC calendar day.** The query API buckets in the
+  server's timezone, so `scripts/elt-acceptance.mjs` refuses to compare
+  unless the API reports UTC — start it with `TZ=UTC`.
+- **Dagster asset modules must not use `from __future__ import
+  annotations`.** It stringifies the `context` annotation that Dagster
+  resolves at decoration time, and every asset fails to load.
