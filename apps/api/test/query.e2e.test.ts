@@ -796,7 +796,9 @@ describe("GET /metadata/ingest", () => {
 describe("the endpoints that have no provider yet", () => {
   it("reports the LLM feature off and serves an empty digest, not a 404", async () => {
     const features = await http().get("/metadata/features");
-    expect(features.body).toEqual({ llm: false, llmProvider: "none" });
+    // timezone rides on this endpoint so the browser can compute its date
+    // window in the SERVER's calendar; the suite pins TZ=UTC at line 95.
+    expect(features.body).toEqual({ llm: false, llmProvider: "none", timezone: "UTC" });
     const digest = await http().get("/digest/latest");
     expect(digest.status).toBe(200);
     expect(digest.body).toEqual({ digest: null });

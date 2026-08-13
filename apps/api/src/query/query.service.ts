@@ -9,6 +9,7 @@ import { coverage, isDescendantPath, LruTtl, percentile, type Interval } from "c
 import { PG_POOL } from "../db.ts";
 import { FOCUS_MIN_MS, metricById, type MetricDef, type MetricSource } from "./metrics.catalog.ts";
 import { aggregateQuery, focusQuery, keysQuery, rawValuesQuery, type Plan } from "./query.sql.ts";
+import { resolveAnalyticsTimezone } from "./timezone.ts";
 import { encodeRowKey, decodeRowKey } from "./query.validate.ts";
 import type {
   QueryAnnotations,
@@ -46,7 +47,7 @@ export class QueryService {
 
   /** The bucketing timezone, echoed in every response (01-domain.md §Time). */
   get timezone(): string {
-    return process.env["TZ"] ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return resolveAnalyticsTimezone(process.env);
   }
 
   /**

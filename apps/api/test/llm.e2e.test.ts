@@ -24,7 +24,8 @@ beforeAll(async () => {
   ({ app, pool } = await bootTestApp({
     database: "saasparilla_llm_e2e",
     redisDb: 9,
-    env: { LLM_PROVIDER: "claude-cli" },
+    // TZ pinned so `timezone` below is a constant, not the CI box's zone.
+    env: { LLM_PROVIDER: "claude-cli", TZ: "UTC" },
   }));
 });
 
@@ -113,7 +114,7 @@ describe("GET /metadata/features", () => {
     // must name that provider — the wiring test, proving /metadata/features
     // reads the SERVICE rather than resolving a second time.
     const response = await request(app.getHttpServer()).get("/metadata/features").expect(200);
-    expect(response.body).toEqual({ llm: true, llmProvider: "claude-cli" });
+    expect(response.body).toEqual({ llm: true, llmProvider: "claude-cli", timezone: "UTC" });
   });
 
   it("degrades to none when the named provider cannot be initialised", async () => {
@@ -125,13 +126,13 @@ describe("GET /metadata/features", () => {
     const second = await bootTestApp({
       database: "saasparilla_llm_e2e_nokey",
       redisDb: 9,
-      env: { LLM_PROVIDER: "anthropic-api", ANTHROPIC_API_KEY: "" },
+      env: { LLM_PROVIDER: "anthropic-api", ANTHROPIC_API_KEY: "", TZ: "UTC" },
     });
     try {
       const response = await request(second.app.getHttpServer())
         .get("/metadata/features")
         .expect(200);
-      expect(response.body).toEqual({ llm: false, llmProvider: "none" });
+      expect(response.body).toEqual({ llm: false, llmProvider: "none", timezone: "UTC" });
       // …and /ask says so rather than 500ing on a null provider.
       const ask = await request(second.app.getHttpServer()).post("/ask").send({ question: "hi" });
       expect(ask.status).toBe(503);

@@ -89,11 +89,22 @@ export class MetadataController {
 
   @Get("features")
   @ApiOperation({ summary: "Feature flags — the web renders LLM panels only when llm is true" })
-  features(): { llm: boolean; llmProvider: ProviderName } {
+  features(): { llm: boolean; llmProvider: ProviderName; timezone: string } {
     // Asked of the SERVICE, not re-resolved here: `llm` must mean "this
     // process can actually reach a provider", and a second resolver could
     // answer differently from the one the endpoints use.
-    return { llm: this.llm.available, llmProvider: this.llm.providerName };
+    //
+    // `timezone` is additive to 03-api.md's documented shape (logged as a
+    // deviation in DECISIONS). It is here rather than only in
+    // `annotations.timezone` because of an ordering problem: the browser must
+    // know the zone BEFORE it can compute the date window of its first query,
+    // and annotations only arrive with the answer. Same reason PostHog puts it
+    // in project settings rather than inferring it per request.
+    return {
+      llm: this.llm.available,
+      llmProvider: this.llm.providerName,
+      timezone: this.queries.timezone,
+    };
   }
 
   @Get("ingest")
