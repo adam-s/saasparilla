@@ -216,11 +216,12 @@ the buildable set:
 ## Scratch state & subagents
 
 - **No memory systems** (AGENTS.md hard rule): never write the out-of-repo
-  memory store. Working memory is ONE scratch file, **`temp/SCRATCH.md`**
-  in the repo — `temp/` is gitignored (add the entry in M0) so it stays
-  untracked but visible to the maintainer in the IDE — hard-capped at
-  **100 lines**: at the cap, something must come out before anything goes
-  in; anything worth outliving the cap graduates to DECISIONS.md,
+  memory store. Session STATE is **`temp/SCRATCH.md`** — gitignored,
+  visible in the IDE, hard-capped at **100 lines**: at the cap, something
+  comes out before anything goes in. Research notes live in `docs/temp/`
+  (gitignored, uncapped) under PROMOTE-OR-PERISH: what a later milestone
+  needs moves to docs/ before the task ends. Either way, anything worth
+  keeping graduates to DECISIONS.md,
   BUILDLOG.md, or the code. Durable truths live only in
   version-controlled files.
 - **Every subagent spawns as Opus 5** (`model: opus`), one narrow question

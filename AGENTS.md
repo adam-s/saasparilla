@@ -22,9 +22,10 @@ works but can't be re-derived at a whiteboard has failed its purpose.
 
 ## Hard rules
 
-- **This file and every file under `.agents/` stays ≤ 100 lines.** Counted, not
-  estimated. Over the cap, cutting is the work — tighten wording or delete before
-  adding.
+- **This file, `.claude/rules/`, and every file under root `.agents/` stay
+  ≤ 100 lines** — counted by `pnpm harness:assert`, which enumerates them.
+  `apps/*/.agents/**` is exempt: vendored or app-scoped skills, same standing
+  as the shadcn `ui/` exemption below. Over the cap, cutting is the work.
 - **Algorithms in `packages/core` are hand-written.** No lodash, no algorithm
   packages, no copy-paste. Each ships with unit tests and a complexity note.
 - **Optimize for explainability.** Prefer the implementation the maintainer can
@@ -85,15 +86,14 @@ Every tracked top-level entry, so a reader never has to guess:
 - UI work follows [docs/ui.md](docs/ui.md) — §Rendered-page invariants are
   part of "done": geometry asserted in the real browser, every state
   measured, each new check seen red once.
-- Before adding or bumping any dependency, look up its current LTS/stable
-  version (`npm view <pkg> dist-tags`, official release notes) — never pin
-  from memory. Runtimes (Node, Postgres, Redis) track their latest LTS.
+- Before adding or bumping a dependency, look up the current stable (`npm
+  view <pkg> dist-tags`; PyPI) — never pin from memory. Runtimes track LTS.
 - Comments are minimal — never essays — but a one-line "why" on a design
   choice is welcome; state constraints the code can't show.
 - **No memory systems — NEVER USE MEMORY.md.** Agents neither read nor write
   the out-of-repo memory store; recalled memories are ignored here. Durable
-  knowledge goes in version-controlled files; scratch state in ONE temp file
-  hard-capped at **100 lines** — at the cap, adding means deleting first.
+  knowledge goes in version-controlled files; session state in `temp/SCRATCH.md`
+  (cap 100); research in `docs/temp/`, gitignored — promote or it perishes.
 - **Subagents run Opus 5** (`model: opus` on every Agent spawn).
 - Derived/seeded data is regenerated, never hand-edited.
 - Claude Code artifact formats:

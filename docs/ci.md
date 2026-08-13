@@ -235,6 +235,13 @@ implemented literally rather than aspired to:
 - **`scripts/ci-parity.mjs` enforces that**, and runs *inside* the pipeline it
   describes, so the rule cannot be quietly dropped.
 
+`./init.sh` and `ci-local` overlap and that is intentional, not drift:
+`init.sh` is the session bootstrap — full dev stack up, migrate, harness,
+status — and prepares your desk; `ci-local` is the gate and reproduces the
+runner, starting its own minimal services and overriding your shell's env.
+Both migrate because both are idempotent. One prepares state; the other
+refuses to trust it.
+
 For the current stages, run `node scripts/ci-local.mjs --list`. **They are
 deliberately not restated here** — a prose copy of a step list is precisely the
 drift the parity check exists to kill, and a doc that lies about the pipeline is
