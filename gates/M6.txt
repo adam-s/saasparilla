@@ -38,10 +38,10 @@ last two `pending` budget rows become real PromQL.
 
 ## verifiers (at HEAD)
 
-- `pnpm check`: typecheck + lint + 214 api / 47 web / 121 core / 42
-  obs-admin tests + 54 scrubber pytest + ruff (check and format) + web &
+- `pnpm check`: typecheck + lint + 216 api / 47 web / 121 core / 42
+  obs-admin tests + 56 scrubber pytest + ruff (check and format) + web &
   obs-admin builds + metric-id grep + scripts:syntax. Exit 0.
-- `node scripts/pipeline-drills.mjs`: 22/22, exit 0.
+- `node scripts/pipeline-drills.mjs`: 27/27, exit 0.
 - `pnpm obs:acceptance`: 6/6, exit 0 — including "every Prometheus target is
   up again — api=up, scrubber=up".
 - `pnpm ui-spec` (run inside obs-acceptance, obs stack down): 48/48.
@@ -89,10 +89,14 @@ last two `pending` budget rows become real PromQL.
    sides replay it: `apps/api/test/parity.test.ts` and
    `services/scrubber/tests/test_parity.py`, 24 cases each.
 7. **"after the demo script, every BullMQ failed queue is empty"** — drill
-   8, enumerated from the `bullmq_jobs_failed` series rather than a named
+   9, enumerated from the `bullmq_jobs_failed` series rather than a named
    queue, and it fails if there are no series at all.
-8. **"Scrubber pytest suite green"** — 54 tests, ruff check + ruff format
+8. **"Scrubber pytest suite green"** — 56 tests, ruff check + ruff format
    clean, wired into `pnpm check` via `pnpm scrubber:check`.
+
+Beyond the block, drill 8 stops POSTGRES: the consumer parks and redelivers
+instead of dead-lettering, and both processes survive the restart. It was
+added during the review round and immediately found two real defects (below).
 
 ## metric catalog: pending → live
 
@@ -115,36 +119,69 @@ last two `pending` budget rows become real PromQL.
   left UNMEASURED rather than timed from the consume, which would report a
   p95 of ~0 for a pipeline nobody measured.
 
-## budgets board vs direct PromQL (15 m window, live stack)
+## budgets board vs direct PromQL (live stack)
 
 Queries taken from the app's own `budget-queries.ts` module (imported, not
 regex-extracted — M5 rule), run against :9090, compared with the rendered
-board at :5174 (Playwright read, 0 console errors):
+board at :5174 (Playwright read, 0 console errors). Read at the board's own
+window so the two are comparable — an M5 lesson, since a board on 1 h and a
+direct read on 15 m disagree honestly and look like a bug:
 
-  budget                             direct        target   verdict
-  api.query.warm.p95_ms              0.475 ms      5        PASS
-  api.query.cold.p95_ms              23.88 ms      100      PASS
-  api.events.p99_ms                  20.50 ms      25       PASS
-  api.error_rate_5xx                 0             0        PASS
-  node.eventloop_lag.p99_ms          40.37 ms      100      PASS
-  pg.pool.waiting.max                0             0        PASS
-  ingest.lag.max_s                   68.37 s       120      PASS
-  pipeline.event_to_pg.p95_s         0.92 s        5        PASS
-  kafka.consumer_lag.max             5             1000     PASS
-  queues.failed.max                  see below     0        FAIL → PASS
-  web.dom_nodes.scale_50_to_5k       offline       1.25     n/a (ui-spec)
-  web.script_ms.overview_1k_sessions offline       150      n/a (ui-spec)
+  budget                             1 h direct   board     15 m direct
+  api.query.warm.p95_ms              0.475 ms     0.48 ms   0.475 ms
+  api.query.cold.p95_ms              23.87 ms     24 ms     24.25 ms
+  api.events.p99_ms                  20.50 ms     20 ms     22.00 ms
+  api.error_rate_5xx                 0            0%        0
+  node.eventloop_lag.p99_ms          89.85 ms     90 ms     89.85 ms
+  pg.pool.waiting.max                0            0         0
+  ingest.lag.max_s                   68.37 s      68.37 s   68.37 s
+  pipeline.event_to_pg.p95_s         0.922 s      921.9 ms  0.975 s
+  kafka.consumer_lag.max             5            5         5
+  queues.failed.max                  100 FAIL     100 FAIL  0 PASS
+  web.dom_nodes.scale_50_to_5k       offline      n/a       offline
+  web.script_ms.overview_1k_sessions offline      n/a       offline
 
-`queues.failed.max` read 100 during this session for a cause created by the
-session itself, not by the product: the dev API was restarted against a
-database that had not yet had migration 0004 applied, so every relay run
-failed with `relation "outbox" does not exist` until `pnpm migrate` was run
-(removeOnFail: 100 capped the pile at 100). The failed jobs were cleaned
-after the cause was fixed, and the row returns to PASS once the spike ages
-out of the window. Worth keeping in the record: the live smoke found a
-missing migration that no test could, because every test migrates its own
-database.
+Board header: "9 of 10 passing", matching the 9 of 10 measured directly at
+the same window. At 15 m: 10 of 10.
 
-## what the adversarial review caught
+`queues.failed.max` read 100 for a cause created by this session, not by the
+product: the dev API was restarted against a database that had not yet had
+migration 0004 applied, so every relay run failed with `relation "outbox"
+does not exist` until `pnpm migrate` ran (removeOnFail: 100 capped the pile).
+The jobs were cleaned once the cause was fixed and the row is PASS at 15 m.
+Worth keeping in the record twice over: the live smoke found a missing
+migration that no test could (every test migrates its own database), and the
+drills stop the SHARED broker and Postgres, so a dev API left running
+against them will fail relay jobs for the duration of a drill run.
 
-(filled in below by the M6 review pass, before the gate is flipped)
+## what the review round caught
+
+A self-review pass over the diff (the fresh-context reviewer the protocol
+asks for was not run — this session was instructed not to spawn subagents,
+so that round is still owed and the gate is NOT flipped). It found two real
+defects, both on the same untested path:
+
+1. **The consumer would have CRASHED on its first retriable failure.**
+   `consumer.seek(message)` — confluent-kafka's `seek()` takes a
+   TopicPartition and raises on a Message. Nothing caught it because no
+   drill made Postgres fail, and a crashed consumer never redelivers
+   anything to notice. Fixed with a static `rewind()` and a unit test on the
+   argument type (seen red); drill 8 now stops Postgres for real.
+2. **The API process DIED when Postgres restarted.** pg emits 'error' on
+   every idle client lost to a restart, and an unhandled 'error' event is an
+   uncaught exception. Drill 8 found it by asking for the API afterwards and
+   getting "fetch failed". Fixed in db.ts with a logging listener, pinned by
+   an http.e2e test (seen red).
+
+Both were found by ADDING the drill, not by reading the code — the same
+pattern as M4/M5: the check that would have caught the bug and the bug ship
+in the same commit unless something forces the failure to happen.
+
+Smaller items from the same pass: the scrubber strips null bytes at the
+storage boundary (a U+0000 would otherwise dead-letter for a reason its
+sender could not act on); the relay's batch bound is parameterised and
+pinned by a 250-row backlog test; the `pending` budget verdict was deleted
+rather than left as a state the board can never render.
+
+Final runs at HEAD: `pnpm check` exit 0 (216 api / 47 web / 121 core / 42
+obs-admin / 56 scrubber), `pnpm pipeline:drills` 27/27 exit 0.
