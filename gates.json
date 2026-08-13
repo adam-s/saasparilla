@@ -47,7 +47,7 @@
       "scope": "ELT: abctl + Postgres->Postgres sync + Dagster marts (pipeline/), no credentials",
       "gate": "ELT acceptance block (mart tests run in either mode)",
       "artifact": "gates/M7.txt",
-      "status": "failing"
+      "status": "passing"
     },
     "M8": {
       "scope": "LLM: provider abstraction (claude-cli default) + digest + /ask + MCP server; live smoke via claude-cli",

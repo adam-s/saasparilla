@@ -2,9 +2,9 @@
 
 ## Current milestone
 
-**M7 IN PROGRESS** (2026-08-13): T8.1 sync + T8.2 marts + ELT acceptance
-committed green; T8.3 stretch + gate remain (M6 PASSED). Update this
-pointer at every transition — it is the resume anchor after compaction.
+**M7 PASSED** (2026-08-13, after SIX review rounds — five DO NOT FLIP).
+**M8 NEXT**: the LLM layer (claude-cli plan-billed, <=10 live calls). Update
+this pointer at every transition — it is the resume anchor after compaction.
 
 ## Session ritual (after every resume/compaction, before new work)
 
