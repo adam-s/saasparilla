@@ -1,16 +1,19 @@
 M8 gate evidence — 2026-08-13, rewritten at HEAD after adversarial review
-round 1 returned DO NOT FLIP (2 blockers, 3 majors, 5 minors).
+round 2 returned DO NOT FLIP (2 blockers, 2 majors, 5 minors).
 
 Rewritten, not amended. Evidence that accumulates round by round keeps the
 claims each round refuted, which is what blocked M7's third and fifth rounds.
-Every number below is from a run on the tree these fixes produced.
+
+Round 2's second blocker was that this file's own numbers had been CARRIED
+FORWARD rather than re-measured — it claimed 52 LLM/MCP tests where the tree
+had 53, and 66 scrubber tests where it had 72. So every number in the
+"verifier runs" section below was produced by a command run after the last
+commit, and each is labelled with the command that produced it. Two Docker
+Desktop crashes interrupted this session; the runs quoted are the ones on a
+healthy stack, and the interrupted ones are named rather than dropped.
 
 Gate: "LLM acceptance block incl. live smoke, MCP + ask-evals; features flag
 correct in all three provider states"
-
-Every number below is from a run on the tree as it stands. Two Docker Desktop
-crashes interrupted this session; the runs quoted here are the ones on a healthy
-stack, and the interrupted ones are named rather than dropped.
 
 ## what shipped
 
@@ -36,25 +39,38 @@ REST" holds by construction.
 
 1. "with LLM_PROVIDER=none: /metadata/features → llm: false"
    PASS — query.e2e.test.ts:799 asserts the exact body
-   `{llm:false, llmProvider:"none", timezone:"UTC"}`. Live: an API started with
-   LLM_PROVIDER=none answered exactly that (recorded this session).
+   `{llm:false, llmProvider:"none", timezone:"UTC"}`. Live at HEAD: an API
+   started with LLM_PROVIDER=none answered exactly that byte-for-byte.
 
 2. "both panels absent"
-   PASS — llm-gating.test.tsx, ADDED THIS SESSION. The gating existed at
+   PASS — llm-gating.test.tsx, added this session. The gating existed at
    dashboard.tsx:119-120 and nothing asserted it; the panels' own tests render
    them directly and structurally cannot. Seen red by ungating one.
 
 3. "everything else identical"
-   PASS, demonstrated not asserted — `pnpm ui-spec` scored 49/49 against an API
-   running LLM_PROVIDER=none, the same 49/49 it scores with a live provider.
+   PASS, demonstrated not asserted, and re-run at HEAD because round 2 could
+   not verify it: `pnpm ui-spec` scored 49/49 against an API with
+   LLM_PROVIDER=none and 49/49 against the same build with LLM_PROVIDER=
+   claude-cli (llm:true). Same 49 checks, same build, both states.
+
+   The live-provider run spent NOTHING, measured rather than assumed:
+   `select count(*) from llm_calls` read 10 before and 10 after. That also
+   re-clears ui-spec as the source of the unattributed calls disclosed below.
 
 4. "digest job writes a row whose input_summary contains no string longer than
    a project name (egress audit test)"
-   PASS — digest.e2e.test.ts, ADDED THIS SESSION; it did not exist before.
-   The fixture now seeds a session title and a tool_call file_path both LONGER
-   than any project path, every string in the stored structure is enumerated,
-   and the bound is read from the projects table rather than hardcoded. Seen red
-   by leaking a label: "expected 61 to be less than or equal to 25".
+   PASS, and the check is now stricter than the clause. See the divergence note
+   in disclosures: read literally the bound is unsatisfiable, because the
+   fixture's project NAMES are `busy` and `quiet` (5 chars) while the summary
+   legitimately carries project paths, ISO dates, shape ids and a zone.
+
+   Rather than paraphrase the bound — which is what round 2 caught — every
+   string in the stored structure is now checked against an allow-list built
+   FROM THE DATABASE: a project path, a project name, a shape id, an ISO date,
+   or the analytics zone. Prose fails regardless of length, which the old
+   length bound would have waved through. The length bound is kept as well.
+   Seen red twice: on a leaked label ("expected 61 to be <= 25") and, after the
+   rewrite, on a planted "Refactor the auth middleware in login.ts".
 
 5. "the /ask eval set (evals/ask-evals.json, 10 canned questions) passes on
    fixtures"
@@ -105,6 +121,7 @@ REST" holds by construction.
     input. What is NOT covered is a live run whose zone is not UTC, where the
     prompt differs by that one token; nothing suggests a zone name moves a
     332-token answer near 600, and no further live call was spent to show it.
+    Round 2 reproduced this comparison independently and agreed.
 
 11. "and one real /ask round-trip"
     PASS — llm_calls rows 3-4 (2026-08-13 11:46 UTC), a translate+answer pair,
@@ -113,58 +130,110 @@ REST" holds by construction.
 
 ## verifier runs at HEAD
 
-pnpm check                exit 0 — 436 api / 146 core / 54 web / 42 obs-admin,
-                          plus scrubber 66, pipeline 15, connector 15 (pytest+ruff)
-pnpm ui-spec              49/49 (live provider) and 49/49 (LLM_PROVIDER=none)
-LLM/MCP suites            52 tests across ask-evals, ask.e2e, mcp.e2e,
-                          digest.e2e, llm.e2e
-pnpm tz-matrix            clean on core, web, api AND the full repo across 5
-                          hostile zones. Round 1 found the evidence had run it
-                          on core and web only, and api was where it was red.
+Each line names the command. Re-run after the last commit, because round 2
+found this section stale.
+
+pnpm check                exit 0 — api 439 / core 146 / web 54 / obs-admin 42,
+                          plus scrubber 72, pipeline 15, connector 15
+                          (pytest + ruff inside the same check)
+pnpm ui-spec              49/49 with LLM_PROVIDER=none AND 49/49 with
+                          LLM_PROVIDER=claude-cli, both against a HEAD build;
+                          llm_calls 10 → 10 across the live-provider run
+six M8 suites             58 tests — rate-limit.e2e, llm.e2e, mcp.e2e,
+                          digest.e2e, ask.e2e, ask-evals. rate-limit.e2e was
+                          missing from this table in round 1's evidence.
+pnpm tz-matrix --filter api
+                          5 hostile zones, baseline 0 pre-existing, no
+                          timezone-dependent failures. The confirm-before-report
+                          branch fired once on the known pipeline.e2e relay
+                          intermittent and correctly dismissed it after a green
+                          second run.
 live MCP stdio smoke      5 tools listed; query_metrics identical to REST
 
 ## round 1 findings, and what closed them
 
 B1 /mcp had no rate-limit guard although 03-api.md's endpoint table marks it
    rate-limited — so `regenerate_digest`, which enqueues a job that spends a
-   live plan-billed call, had no per-IP bound. CLOSED: guard added, and
-   `rate-limit.e2e.test.ts` now ENUMERATES routes from the app's own OpenAPI
-   document instead of a hand list. Seen red: expected ['POST /mcp'] to be [].
+   live plan-billed call, had no per-IP bound. CLOSED: guard added. The
+   enumeration that proves it was itself wrong; see round 2 M1.
 B2 digest.e2e was the one M8 suite not pinning TZ and failed 7 tests under
    Pacific/Niue — a zone tz-matrix declares hostile in this very diff. The
    evidence claimed the matrix was "clean" having never run it on api.
-   CLOSED: zone pinned; matrix green on api and on the full repo; the runner
-   now confirms a new failure with a second run before reporting it, because a
-   flake was indistinguishable from a timezone finding.
+   CLOSED: zone pinned; matrix green on api across all five zones.
 M2 the third provider state was never asserted. CLOSED (clause 9 above).
-M3 the "version guard" pinned the version, not the text — a silent edit to any
-   sentence no `toContain` covered broke nothing. CLOSED: the rendered prompt
-   is hashed. Seen red by changing four words.
+M3 the "version guard" pinned the version, not the text. CLOSED, though only
+   two of three prompts until round 2; see round 2 M2.
+M1 the live smoke predated digest@4. CLOSED by demonstration (clause 10).
 m  "throws at STARTUP" was true by accident (the throw came from
    McpService.onModuleInit). CLOSED: configureApp validates by name.
-M1 OPEN — see the first disclosure below.
+
+## round 2 findings, and what closed them
+
+Every one lived inside a round 1 fix. That is this repo's pattern and the
+reason a second round is not optional.
+
+B1 tz-matrix's new confirm-before-report could turn a REAL timezone failure
+   into PASS with exit 0: the confirmation run's crash was never checked, so
+   `run()` returned an empty failure set and every genuine failure read as a
+   flake. The verifier that found round 1's B2 was, in the same commit that
+   fixed B2, given a path where it could not find it again — and Docker died
+   twice this session, so the trigger is not hypothetical. CLOSED: a failure is
+   now dismissed only on positive evidence of a green second run; a crash
+   confirms, and so does the same FILE failing under a different test name (a
+   beforeAll that breaks on run 2 renames the failure). Seen red on round 2's
+   own harness — old script exit 0, new script exit 1 — and both other branches
+   exercised: name-moved reports, genuine flake still dismissed.
+B2 this file's numbers were carried forward, not re-measured. CLOSED: the
+   section above, re-run after the last commit. The carried figures were 52
+   (actual 53 at that tree, 58 now) and scrubber 66 (actual 72).
+M1 rate-limit.e2e claimed to enumerate every published route but read them from
+   the OpenAPI document — which has an opt-out decorator, and that decorator is
+   exactly what hid /mcp. Measured: the document lists 13 paths where Express's
+   router serves 15, omitting /metrics and /mcp. So the check could not see its
+   own bug class. CLOSED: routes now come from the router and exemptions are
+   parsed from 03-api.md's rate-limited column — two sources of truth, neither
+   of them the test file — plus a fourth check that every route the spec
+   promises to limit is actually served, so a rename cannot hide one. Seen red
+   through the ENUMERATED path by stripping the guard from metadata.controller
+   (4 routes reported, none of them /mcp); round 1's version had only ever been
+   seen red through its hand-written EXTRA entry.
+M2 askAnswerPrompt — the prompt that writes the sentences a USER reads, and
+   whose version reaches llm_calls.prompt_version on every /ask — was in
+   neither the hash nor the version pin, while this file said flatly that the
+   rendered prompt is hashed. CLOSED: both added, answer@1 5a06d203, sharing
+   one fixture with the phrase test so the two cannot pin different renderings.
+m1 the egress bound was a paraphrase of the AC. CLOSED and strengthened; see
+   clause 4 and the disclosure below.
+m2 DECISIONS still carried "8 of 10 live calls". CLOSED: corrected in the log
+   rather than edited, so the correction is visible.
+m3 /metrics is absent from the OpenAPI document and that exclusion was
+   unlogged — the same silence that let /mcp ship unguarded. CLOSED: logged,
+   and query.e2e's stale "arrives in M5/M8" comment replaced with the reasons.
+m4 nothing asserted what an MCP client sees when the limiter fires. CLOSED: it
+   gets the REST envelope, not a JSON-RPC error, because the limiter runs
+   before any tool is chosen — now asserted, with that reasoning stated.
+m5 rate-limit.e2e was missing from the verifier table. CLOSED above.
 
 ## disclosures — read these before flipping
 
-* CLOSED (M1, maintainer's call): the live digest smoke predates the digest@4
-  bump, and rather than spend a live call the claim was narrowed to what is
-  provable — see clause 10. The two templates render byte-identical output at
-  timezone="UTC", which is the zone the smoke ran in, so the objection is
-  answered without a new call. The residue is stated there: no live run exists
-  at a non-UTC zone.
+* SPEC DIVERGENCE, logged (DECISIONS M8 review-2b): 06-verification.md §LLM
+  bounds the digest summary's strings by "a project name". Taken literally that
+  is unsatisfiable by the shipped structure. The test asserts a stricter
+  property instead (every string is an id the database already holds) rather
+  than a looser paraphrase, but it is NOT the clause as written.
 * LIVE-CALL BUDGET EXCEEDED. The runbook caps M8 at <=10 live calls. llm_calls
   holds 10 audited calls; DECISIONS records 2 further unaudited calls in T12.0
   that measured the CLI envelope before the audit table existed. So the true
   total is ~12 against a cap of 10.
 * SIX OF THOSE CALLS WERE NOT DELIBERATE SMOKE. Rows 5-6 are a second /ask
-  round-trip spent re-running the same question (DECISIONS 2026-08-13 T12.2);
-  round 1 noted this ledger omitted them. Rows 7-10 are two further complete
-  /ask round-trips at 12:54 and 13:04 UTC that follow no deliberate command in
-  this session. The dev API auto-detects `claude` on PATH, so any long-running
-  process could have spent them. Cause not established; not hidden.
-  Mitigation added: LlmService now WARNS at startup when a live provider
-  resolves, naming that the process can spend. ui-spec was cleared as the
-  culprit — a full 49/49 run added zero rows.
+  round-trip spent re-running the same question (DECISIONS 2026-08-13 T12.2).
+  Rows 7-10 are two further complete /ask round-trips at 12:54 and 13:04 UTC
+  that follow no deliberate command in this session. The dev API auto-detects
+  `claude` on PATH, so any long-running process could have spent them. Cause
+  not established; not hidden. Mitigation added: LlmService now WARNS at
+  startup when a live provider resolves, naming that the process can spend —
+  observed firing in this session's own ui-spec run. ui-spec is cleared as the
+  culprit twice over: two full 49/49 runs added zero rows.
 * The advisory 400-token /ask cap was exceeded once: row 9 ran to 617 output
   tokens. The claude CLI exposes no --max-tokens (DECISIONS T12.0), so the cap
   is prompt-shaped and logged, not enforced; the WARN fired as designed.
@@ -173,5 +242,8 @@ M1 OPEN — see the first disclosure below.
 * apps/api and packages/core have no ESLint at all, so `pnpm -r lint` covers
   only the two frontends. Pre-existing; named here because the temporal lint
   rules added this session therefore do not cover the API.
+* pipeline.e2e's "publishes the unpublished tail" is a known intermittent — it
+  flaked once during today's tz-matrix run and passed on re-run. Not a
+  timezone finding; carried as a standing flake.
 * `input_tokens` on claude-cli rows reads 2 — the CLI's own accounting, not our
   prompt size. Recorded as measured (DECISIONS T12.0), not corrected.
