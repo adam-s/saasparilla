@@ -9,12 +9,17 @@ import { ThemeToggle } from "@/components/shell/theme-toggle"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { isRangeKey } from "@/api/range"
+import { useLiveStream } from "@/api/use-live-stream"
 import { useRange, withRange } from "@/lib/url-state"
 
 export function AppLayout() {
   const [range, setRange] = useRange()
   const [searchParams] = useSearchParams()
   const location = useLocation()
+  // One stream for the whole app, mounted on the shell: every route's panels
+  // share the same invalidation signal, and a route change never reconnects.
+  // Called before the redirect branch below — hooks cannot be conditional.
+  const live = useLiveStream()
 
   // 04-web-app.md: the range is in the URL on every route. A missing OR
   // invalid value redirects once to the normalized URL (hash preserved) —
@@ -38,6 +43,24 @@ export function AppLayout() {
             <PageTitle />
             <div className="ml-auto flex items-center gap-2">
               <RangePicker range={range} onChange={setRange} />
+              {/* Only says LIVE when the stream is actually up. Silence about
+                  a dead stream would let stale numbers read as fresh ones. */}
+              <span
+                data-slot="live-indicator"
+                data-state={live.state}
+                title={
+                  live.state === "live"
+                    ? `Live — watermark ${live.version ?? "?"}`
+                    : "Live updates unavailable; data refreshes on reload"
+                }
+                className={
+                  live.state === "live"
+                    ? "text-muted-foreground hidden text-xs tabular-nums sm:inline"
+                    : "text-muted-foreground/60 hidden text-xs tabular-nums sm:inline"
+                }
+              >
+                {live.state === "live" ? "● Live" : "○ Offline"}
+              </span>
               <ThemeToggle />
             </div>
           </div>
