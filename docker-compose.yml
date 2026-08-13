@@ -11,8 +11,72 @@ services:
   redis:
     image: redis:7-alpine
     ports: ["6381:6379"]
+
+  # Single-broker Redpanda: Kafka API, Schema Registry (:8081) and the Admin
+  # API in one binary, no ZooKeeper, sub-second start.
+  redpanda:
+    image: redpandadata/redpanda:v26.2.1
+    command:
+      - redpanda
+      - start
+      # The dual-listener trick: a client uses the ADVERTISED address after
+      # metadata discovery, not the bootstrap one. In-network clients get
+      # redpanda:9092; host clients (api, tests, rpk) get localhost:19092.
+      # One listener would strand whichever side it wasn't named for.
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+      - --schema-registry-addr=internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --rpc-addr=redpanda:33145
+      - --advertise-rpc-addr=redpanda:33145
+      - --mode=dev-container # single node, no fsync tuning, no production checks
+      - --smp=1
+      - --default-log-level=info
+    ports: ["19092:19092", "18081:18081", "19644:9644"]
+    volumes: [redpanda:/var/lib/redpanda/data]
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health -X brokers=localhost:9092 | grep -q 'Healthy:.*true'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Topics are created here, not by the app: partition count is an infra
+  # decision (raising it later re-shuffles key→partition for live keys), and
+  # an app that creates its own topics hides that from review.
+  redpanda-init:
+    image: redpandadata/redpanda:v26.2.1
+    depends_on:
+      redpanda: {condition: service_healthy}
+    restart: "no"
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >
+        rpk topic create usage-events -p 3 -r 1 -c retention.ms=604800000 -X brokers=redpanda:9092;
+        rpk topic create usage-events.dlt -p 1 -r 1 -X brokers=redpanda:9092;
+        rpk topic list -X brokers=redpanda:9092
+
+  console:
+    image: redpandadata/console:v3.10.0
+    depends_on:
+      redpanda: {condition: service_healthy}
+    ports: ["8085:8080"]
+    entrypoint: ["/bin/sh", "-c"]
+    command: ['echo "$$CONSOLE_CONFIG_FILE" > /tmp/config.yml; /app/console']
+    environment:
+      CONFIG_FILEPATH: /tmp/config.yml
+      CONSOLE_CONFIG_FILE: |
+        kafka:
+          brokers: ["redpanda:9092"]
+        schemaRegistry:
+          enabled: true
+          urls: ["http://redpanda:8081"]
+        redpanda:
+          adminApi:
+            enabled: true
+            urls: ["http://redpanda:9644"]
+
 volumes:
   pgdata: {}
+  redpanda: {}
 
 networks:
   # Named, not defaulted: the obs stack joins this network as an EXTERNAL one

@@ -105,6 +105,8 @@ Format: `- YYYY-MM-DD M<milestone>: <decision> — <one-line reason>.`
 - 2026-08-13 M5 retro: the debug trace spine (docs/debugging.md) did not land in M5 as that doc projected — the runbook's M5 row never included it, and nothing tracked the divergence. All three implementations (core/web/scrubber) now target M6; debugging.md's status line says so.
 - 2026-08-13 M5 retro: docs/ui.md gains §Rendered-page invariants — seven numeric invariants (containment, text survival, bounded growth, pinned chrome, number-vs-verdict, absence shown, one-fact-one-source) plus verifier discipline (geometry measured, positive preconditions, every state, seen red). Basis: all five M5 review rounds failed on the rendered page and zero failed in unit tests; the checks are derived from invariants now instead of from the bug list.
 
+- 2026-08-13 M6 T7.1: Redpanda host ports are 19092 (Kafka), 18081 (Schema Registry), 19644 (Admin) and Console is on 8085, not the labs compose's 8080 — the maintainer's machine already lists a dozen listeners and 8080 is the most contended port there. `usage-events` is created by a one-shot `redpanda-init` compose service at 3 partitions (raising it later re-shuffles key→partition for live keys, so it is over-provisioned once, in infra, not by the app); `usage-events.dlt` at 1, since a parked poison message has no ordering to preserve.
+
 ## Conflicts
 
 - 2026-08-12 M1: session-shape rules — IMPLEMENTATION §5 T3.8 orders one-shot before delegation, omits ToolSearch from explore-heavy, and states no min-call floors; docs/product/01-domain.md §Session shapes orders delegation first, includes ToolSearch, and sets min-5/min-4 floors. Resolved by precedence (docs/product/ wins on behavior): shape.ts implements 01-domain.
