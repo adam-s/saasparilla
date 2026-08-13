@@ -187,3 +187,24 @@ describe("the relay", () => {
     expect(new Set(sessA.map((d) => d.partition)).size).toBe(1);
   });
 });
+
+describe("a backlog larger than one batch", () => {
+  it("drains in bounded passes rather than one unbounded transaction", async () => {
+    // 250 rows against a 200-row claim: the first pass must take exactly the
+    // batch, the second the remainder. An unbounded relay would hold one
+    // transaction open across an arbitrarily long produce.
+    const rows = Array.from({ length: 250 }, (_, i) => `('backlog-${i}', $1, 'k', '{}'::jsonb)`);
+    await pool.query(
+      `insert into outbox (insert_id, topic, msg_key, payload) values ${rows.join(",")}`,
+      [TOPIC],
+    );
+    try {
+      expect(await outbox.depth()).toBe(250);
+      expect(await outbox.relay()).toBe(200);
+      expect(await outbox.relay()).toBe(50);
+      expect(await outbox.depth()).toBe(0);
+    } finally {
+      await pool.query("delete from outbox where insert_id like 'backlog-%'");
+    }
+  });
+});

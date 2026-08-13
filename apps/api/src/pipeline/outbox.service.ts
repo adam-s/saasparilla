@@ -80,8 +80,9 @@ export class OutboxService {
            from outbox
           where published_at is null
           order by id
-          limit ${RELAY_BATCH}
+          limit $1
           for update skip locked`,
+        [RELAY_BATCH],
       );
       claimed = rows.rows;
       if (claimed.length === 0) {
