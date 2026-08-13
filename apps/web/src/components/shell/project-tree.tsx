@@ -6,18 +6,27 @@
 // single-child chains collapse into one "Users/adamsohn/Projects" row (the
 // radix-tree trick). Counts differ the moment a directory has sessions of its
 // own, and then the chain stays expanded.
+//
+// INDENT IS CAPPED, and that is the whole design. Physical nesting compounds:
+// with one inset per level, real paths (6+ deep here) spent 198 px of a 256 px
+// rail on whitespace, rows collapsed to 24 px wide rendering NO text, and 57
+// count badges were clipped — one to 0 px. Past the cap a row keeps its guide
+// line but takes no further inset, so a label can never be squeezed out of
+// existence no matter how deep the tree goes. Exact depth was never legible
+// from indentation at that scale anyway; the tooltip carries the full path.
 import { ChevronRightIcon } from "lucide-react"
 import { Link } from "react-router"
 import type { ProjectNode } from "@/api/types"
 import type { RangeKey } from "@/api/range"
+import { cn } from "@/lib/utils"
 import { withRange } from "@/lib/url-state"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import {
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarMenuSub,
-} from "@/components/ui/sidebar"
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar"
+
+/** Levels that still earn an inset. Beyond this the guide line carries depth. */
+const INDENT_CAP = 3
+/** Chevron column, so a leaf's label lines up with its siblings' labels. */
+const TWISTY = "size-6 shrink-0"
 
 interface CompressedNode {
   node: ProjectNode
@@ -60,15 +69,26 @@ function TreeNode({
   const onActiveBranch = activePath !== null && containsPath(target, activePath)
 
   const button = (
-    <SidebarMenuButton asChild isActive={isActive} tooltip={target.path}>
+    // min-w-0 lets the label truncate; shrink-0 on the count means the number
+    // is never what gets sacrificed for it. The count is the row's only datum.
+    <SidebarMenuButton asChild isActive={isActive} tooltip={`${target.path} · ${target.sessions}`}>
       <Link to={withRange(`/p/${encodeURIComponent(target.id)}`, range)}>
-        <span className="truncate">{label}</span>
-        <span className="text-muted-foreground ml-auto tabular-nums">{target.sessions}</span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span className="text-muted-foreground shrink-0 tabular-nums">{target.sessions}</span>
       </Link>
     </SidebarMenuButton>
   )
 
-  if (target.children.length === 0) return <SidebarMenuItem>{button}</SidebarMenuItem>
+  if (target.children.length === 0)
+    return (
+      <SidebarMenuItem>
+        {/* Spacer in the chevron column: leaves line up with their siblings. */}
+        <div className="flex items-center">
+          <span className={TWISTY} aria-hidden />
+          <div className="min-w-0 flex-1">{button}</div>
+        </div>
+      </SidebarMenuItem>
+    )
 
   return (
     <Collapsible defaultOpen={onActiveBranch || depth === 0} className="group/collapsible">
@@ -77,7 +97,10 @@ function TreeNode({
           <CollapsibleTrigger asChild>
             <button
               type="button"
-              className="hover:bg-sidebar-accent flex size-6 shrink-0 items-center justify-center rounded-md"
+              className={cn(
+                TWISTY,
+                "hover:bg-sidebar-accent flex items-center justify-center rounded-md",
+              )}
               aria-label={`Toggle ${label}`}
             >
               <ChevronRightIcon className="size-4 transition-transform group-data-[state=open]/collapsible:rotate-90" />
@@ -86,7 +109,12 @@ function TreeNode({
           <div className="min-w-0 flex-1">{button}</div>
         </div>
         <CollapsibleContent>
-          <SidebarMenuSub>
+          <ul
+            className={cn(
+              "border-sidebar-border flex min-w-0 flex-col border-l",
+              depth < INDENT_CAP ? "ml-3 pl-1" : "pl-1",
+            )}
+          >
             {target.children.map((child) => (
               <TreeNode
                 key={child.id}
@@ -96,7 +124,7 @@ function TreeNode({
                 depth={depth + 1}
               />
             ))}
-          </SidebarMenuSub>
+          </ul>
         </CollapsibleContent>
       </SidebarMenuItem>
     </Collapsible>

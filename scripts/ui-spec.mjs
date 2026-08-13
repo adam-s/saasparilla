@@ -525,6 +525,80 @@ async function run() {
     }
   }
 
+  // --- sidebar under a fully expanded tree ------------------------------
+  // Layout-dependent, so it lives here and not in jsdom. Every one of these
+  // was RED before the fix: nesting compounded one inset per level, so at
+  // depth 6 a row was 24 px wide rendering no text at all, 57 count badges
+  // were clipped (one to 0 px), and expanding the tree scrolled the primary
+  // nav 1,424 px above the viewport.
+  {
+    const { page } = await openPage(context);
+    await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded" });
+    await settle(page);
+
+    // Expand everything reachable; children appear as ancestors open.
+    for (let round = 0; round < 8; round += 1) {
+      const toggles = await page.locator('[data-slot="sidebar"] button[aria-label^="Toggle"]').all();
+      let opened = 0;
+      for (const toggle of toggles) {
+        const state = await toggle.evaluate((el) =>
+          el.closest("[data-state]")?.getAttribute("data-state")
+        );
+        if (state === "closed") {
+          await toggle.click({ timeout: 2_000 }).catch(() => {});
+          opened += 1;
+        }
+      }
+      await page.waitForTimeout(200);
+      if (opened === 0) break;
+    }
+    await page.waitForTimeout(400);
+
+    const geometry = await page.evaluate(() => {
+      const rail = document.querySelector('[data-slot="sidebar-container"]');
+      const railBox = rail?.getBoundingClientRect() ?? { x: 0, width: 0 };
+      const rows = [...document.querySelectorAll('[data-slot="sidebar"] [data-sidebar="menu-button"]')];
+      const boxes = rows.map((row) => row.getBoundingClientRect());
+      // A row too narrow to show anything is the failure that looked like an
+      // empty sidebar with stray guide lines.
+      const narrowest = Math.min(...boxes.map((b) => b.width));
+      const deepest = Math.max(...boxes.map((b) => Math.round(b.x - railBox.x)));
+      const clippedCounts = [...document.querySelectorAll('[data-sidebar="menu-button"] span.tabular-nums')]
+        .filter((el) => el.scrollWidth > el.clientWidth + 1)
+        .map((el) => el.textContent);
+      const navOnScreen = [...document.querySelectorAll('[data-slot="sidebar"] a')]
+        .filter((a) => ["Overview", "Sessions"].includes(a.textContent?.trim() ?? ""))
+        .map((a) => {
+          const b = a.getBoundingClientRect();
+          return { text: a.textContent?.trim(), top: Math.round(b.top), bottom: Math.round(b.bottom) };
+        });
+      return { rows: rows.length, narrowest, deepest, clippedCounts, navOnScreen, railWidth: railBox.width };
+    });
+
+    record(
+      `sidebar rows stay legible with the tree expanded (${geometry.rows} rows, narrowest ${Math.round(geometry.narrowest)} px)`,
+      geometry.rows > 10 && geometry.narrowest >= 80,
+      geometry.narrowest < 80 ? "a row this narrow renders no label at all" : ""
+    );
+    record(
+      `sidebar indent stays bounded (deepest row starts ${geometry.deepest} px into a ${Math.round(geometry.railWidth)} px rail)`,
+      geometry.deepest <= geometry.railWidth / 2,
+      "indent must never take half the rail — labels get squeezed out"
+    );
+    record(
+      "session counts are never clipped",
+      geometry.clippedCounts.length === 0,
+      geometry.clippedCounts.length > 0 ? `clipped: ${geometry.clippedCounts.join(", ")}` : ""
+    );
+    record(
+      "primary nav stays on screen when the tree is expanded",
+      geometry.navOnScreen.length === 2 &&
+        geometry.navOnScreen.every((n) => n.top >= 0 && n.bottom <= 900),
+      geometry.navOnScreen.map((n) => `${n.text}@${n.top}`).join(" ")
+    );
+    await page.close();
+  }
+
   record(
     "the run stayed under the API rate limit",
     throttled.length === 0,

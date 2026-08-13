@@ -50,24 +50,27 @@ export function AppSidebar() {
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
+
+        {/* The two destinations live in the HEADER, which does not scroll.
+            In SidebarContent they shared a scroll container with the project
+            tree: expanding the tree carried Overview and Sessions 1,424 px
+            above the viewport, so the app's primary navigation was simply
+            gone until you scrolled the rail back up. */}
+        <SidebarMenu>
+          {NAV.map(({ to, label, icon: Icon }) => (
+            <SidebarMenuItem key={to}>
+              <SidebarMenuButton asChild isActive={location.pathname === to} tooltip={label}>
+                <Link to={withRange(to, range)}>
+                  <Icon />
+                  <span>{label}</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ))}
+        </SidebarMenu>
       </SidebarHeader>
 
       <SidebarContent>
-        <SidebarGroup>
-          <SidebarMenu>
-            {NAV.map(({ to, label, icon: Icon }) => (
-              <SidebarMenuItem key={to}>
-                <SidebarMenuButton asChild isActive={location.pathname === to} tooltip={label}>
-                  <Link to={withRange(to, range)}>
-                    <Icon />
-                    <span>{label}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </SidebarMenu>
-        </SidebarGroup>
-
         <SidebarGroup>
           <SidebarGroupLabel>Projects</SidebarGroupLabel>
           {projects.isPending ? (
