@@ -97,16 +97,62 @@ def stream() -> DailyUsage:
     return DailyUsage(api_url="http://api.test", start_date="2026-07-19")
 
 
-def test_slices_start_at_the_configured_date_when_there_is_no_state() -> None:
+def serve_timezone(monkeypatch: pytest.MonkeyPatch, timezone: str | None) -> None:
+    """Stub GET /metadata/features. The slice loop's upper bound is today in the
+    API's OWN calendar, so every slice test has to say which calendar that is."""
+    body = {"llm": False, "llmProvider": "none"}
+    if timezone is not None:
+        body["timezone"] = timezone
+    monkeypatch.setattr(requests, "get", lambda url, **kwargs: FakeResponse(body))
+
+
+def test_slices_start_at_the_configured_date_when_there_is_no_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    serve_timezone(monkeypatch, "UTC")
     slices = list(stream().stream_slices(stream_state={}))
     assert slices[0] == {"start": "2026-07-19", "end": "2026-07-19"}
 
 
-def test_slices_resume_from_the_cursor_and_re_read_it() -> None:
+def test_slices_resume_from_the_cursor_and_re_read_it(monkeypatch: pytest.MonkeyPatch) -> None:
     # Inclusive on purpose: a day is not final until it is over, and
     # re-reading one day is cheaper than missing the tail of it.
+    serve_timezone(monkeypatch, "UTC")
     slices = list(stream().stream_slices(stream_state={"ts": "2026-08-01"}))
     assert slices[0] == {"start": "2026-08-01", "end": "2026-08-01"}
+
+
+def test_slices_end_on_the_APIs_today_not_UTCs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The upper bound was never exercised before, in any timezone.
+
+    `ts` is a day label the API produced in its own zone. Bounding the loop with
+    a UTC "today" compares two calendars, and once a later day emits the earlier
+    one falls below the cursor and is never revisited — the tail of every day,
+    dropped permanently. Asserted as an inequality between two zones so it
+    cannot pass by agreeing with the runner's clock.
+    """
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    last = {}
+    for zone in ("Pacific/Kiritimati", "Pacific/Niue"):  # UTC+14 and UTC-11
+        serve_timezone(monkeypatch, zone)
+        slices = list(stream().stream_slices(stream_state={"ts": "2026-07-19"}))
+        last[zone] = slices[-1]["end"]
+        # The loop stops on the API's today in that zone, whatever UTC says.
+        assert last[zone] == datetime.now(ZoneInfo(zone)).date().isoformat()
+
+    # 25 hours apart: these two zones are never on the same calendar day, so a
+    # UTC-bounded loop cannot satisfy both.
+    assert last["Pacific/Kiritimati"] != last["Pacific/Niue"]
+
+
+def test_slicing_refuses_to_guess_the_calendar(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An API that does not publish its zone leaves the day labels unattributable.
+    # Defaulting to UTC here would be the silent-drop bug with extra steps.
+    serve_timezone(monkeypatch, None)
+    with pytest.raises(ValueError, match="timezone"):
+        list(stream().stream_slices(stream_state={}))
 
 
 def test_read_maps_metric_ids_to_column_names(monkeypatch: pytest.MonkeyPatch) -> None:

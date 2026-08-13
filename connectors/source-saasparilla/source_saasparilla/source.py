@@ -21,8 +21,9 @@ without `check` failing.
 """
 
 from collections.abc import Iterable, Mapping, MutableMapping
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import requests
 from airbyte_cdk.models import SyncMode
@@ -85,6 +86,11 @@ class DailyUsage(Stream, IncrementalMixin):
             "type": "object",
             "additionalProperties": True,
             "properties": {
+                # A calendar day in the API's ANALYTICS timezone, which
+                # `GET /metadata/features` publishes — NOT a UTC day. The
+                # marts spell their own zone out in a `comment on column`
+                # (migration 0005); this is the same statement, in the only
+                # place a destination will read it.
                 "ts": {"type": "string", "format": "date"},
                 "sessions_count": {"type": ["number", "null"]},
                 "tokens_total": {"type": ["number", "null"]},
@@ -105,10 +111,40 @@ class DailyUsage(Stream, IncrementalMixin):
         final until it is over, and re-reading one day is cheap."""
         state_cursor = (stream_state or self._state).get(self.cursor_field)
         begin = date.fromisoformat(state_cursor or self._start_date)
-        today = datetime.now(UTC).date()
+        today = self._api_today()
         while begin <= today:
             yield {"start": begin.isoformat(), "end": begin.isoformat()}
             begin += SLICE
+
+    def _api_today(self) -> date:
+        """Today in the API's OWN calendar.
+
+        The cursor is `ts`, a day label the API produced by bucketing in its
+        analytics timezone. Bounding the slice loop with a UTC "today" compares
+        two different calendars, and the failure is silent and permanent. With
+        the API on America/New_York: at 05:00 UTC the API's day N already holds
+        an hour of data, so a record for day N emits and the cursor jumps to N.
+        Everything that happened 00:00-04:00 UTC belongs to the API's day N-1,
+        which is now strictly below the cursor, and `stream_slices` begins at N
+        and never revisits it — the local-evening tail of every day dropped,
+        every day, permanently.
+
+        Fetched rather than configured, because a zone the operator types is a
+        second place to get it wrong. Raised rather than defaulted: a connector
+        that cannot tell which calendar its day labels belong to cannot produce
+        correct day labels, and the ELT acceptance script takes the same line —
+        it refuses to compare rather than mis-compare.
+        """
+        response = requests.get(f"{self._api_url}/metadata/features", timeout=self._timeout)
+        response.raise_for_status()
+        timezone = response.json().get("timezone")
+        if not isinstance(timezone, str) or not timezone:
+            raise ValueError(
+                "GET /metadata/features did not report a `timezone`. This stream's `ts` is a "
+                "calendar day in the API's zone, so slicing without it would silently drop the "
+                "tail of every day."
+            )
+        return datetime.now(ZoneInfo(timezone)).date()
 
     def read_records(
         self,
