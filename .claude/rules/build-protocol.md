@@ -2,9 +2,12 @@
 
 ## Current milestone
 
-**M7 PASSED** (2026-08-13, after SIX review rounds — five DO NOT FLIP).
-**M8 NEXT**: the LLM layer (claude-cli plan-billed, <=10 live calls). Update
-this pointer at every transition — it is the resume anchor after compaction.
+**M8 PASSED** (2026-08-13, after THREE review rounds — two DO NOT FLIP).
+**M9 NEXT**: T10.1-T10.3 — tag push rolls the cluster, no kubectl. Carried
+into it: an explicit LLM opt-in env var (the provider auto-detects `claude` on
+PATH and spent ~12 calls against a cap of 10), and 03-api.md's endpoint index
+promising /otel/v1/* the router does not serve. Update this pointer at every
+transition — it is the resume anchor after compaction.
 
 ## Session ritual (after every resume/compaction, before new work)
 

@@ -53,7 +53,7 @@
       "scope": "LLM: provider abstraction (claude-cli default) + digest + /ask + MCP server; live smoke via claude-cli",
       "gate": "LLM acceptance block incl. live smoke, MCP + ask-evals; features flag correct in all three provider states",
       "artifact": "gates/M8.txt",
-      "status": "failing"
+      "status": "passing"
     },
     "M9": {
       "scope": "local GitOps twin: kind + Gitea bootstrap + registry:2 + image-automation loop (T10.1-T10.3)",
