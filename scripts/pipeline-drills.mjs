@@ -160,10 +160,15 @@ const cleanOutageFailures = async () => {
   // no reason at all. A blank failedReason is a dead end for the operator
   // bullmq_jobs_failed sends here, so describeFailure() guarantees text and
   // this asserts the guarantee.
+  // ECONN* as a family, not ECONNREFUSED alone: stopping Postgres mid-write
+  // produces `read ECONNRESET`, which the narrower pattern called
+  // "unexplained" and failed the drill for doing exactly what it was told to.
   const unexplained = reasons.filter(
     (reason) =>
       /^\s*\(after/.test(reason) ||
-      !/broker|connect|transport|timed out|timeout|Local:|ECONNREFUSED|terminating/i.test(reason),
+      !/broker|connect|transport|timed out|timeout|Local:|ECONN\w*|socket|reset|terminating/i.test(
+        reason,
+      ),
   );
   record(
     `the ${cleaned} failed relay job(s) are all outage-induced`,

@@ -2,8 +2,10 @@
 
 `check` is exercised against a stubbed API rather than a live one so the
 failure paths — unreachable, and a metric that no longer exists — are
-testable at all. The live round trip is proven by the CLI verbs in
-gates/M7.txt; these pin the behaviour those runs cannot force.
+testable at all. The live round trip is proven by
+`scripts/airbyte-register-connector.mjs`, which runs the connector's own
+check inside the cluster and fails if it does not succeed; these pin the
+behaviour that run cannot force.
 """
 
 import logging

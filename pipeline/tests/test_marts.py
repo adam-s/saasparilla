@@ -295,7 +295,6 @@ def test_a_null_token_column_is_stored_coalesced_and_diverges_from_the_api(
 
     row = rows(conn, "analytics.mart_daily_usage")[0]
     _, _, _, input_tokens, output_tokens, *_ = row
-    # Coalesced, not NULL — the `not null` column is satisfied.
     assert (input_tokens, output_tokens) == (7, 8)
 
     # And the divergence the old comment claimed to have closed is REAL:
@@ -304,3 +303,61 @@ def test_a_null_token_column_is_stored_coalesced_and_diverges_from_the_api(
         api_expression = cur.fetchone()[0]
     assert api_expression == 10
     assert input_tokens + output_tokens == 15, "mart and API differ under NULL — by design, tested"
+
+
+def test_an_all_null_token_group_materializes_zero_rather_than_aborting(
+    conn: psycopg.Connection,
+) -> None:
+    """What the coalesce in DAILY_USAGE_SQL is actually for.
+
+    SQL `sum()` already ignores NULLs, so `sum(coalesce(x,0))` and `sum(x)`
+    are IDENTICAL for any group with at least one non-NULL value — the
+    earlier version of this test seeded a mixed group and therefore pinned
+    nothing (M7 review round 3, caught by deleting both coalesces and
+    watching the suite stay green).
+
+    The only case the coalesce changes is a group where EVERY row is NULL:
+    bare `sum()` returns NULL, which violates mart_daily_usage's `not null`
+    column and aborts the whole partition. Airbyte's copy makes every column
+    nullable, so this is reachable exactly there.
+    """
+    start = datetime.fromisoformat(DAY).replace(tzinfo=timezone.utc) + timedelta(hours=9)
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            "insert into projects (id, path, name) values (%s, %s, %s) on conflict do nothing",
+            ("-demo-proj", "demo.proj", "proj"),
+        )
+        for table in ("sessions", "tool_calls"):
+            cur.execute(
+                f"create table analytics.raw_{table} (like public.{table} including defaults)"
+            )
+        for column in ("input_tokens", "output_tokens", "cache_read_tokens"):
+            cur.execute(f"alter table analytics.raw_sessions alter column {column} drop not null")
+        # EVERY row NULL for the token columns — the case that aborts.
+        cur.execute(
+            """insert into analytics.raw_sessions (id, project_id, started_at, ended_at,
+                   turn_count, input_tokens, output_tokens, cache_read_tokens,
+                   cache_creation_tokens, est_cost_usd, model)
+               values (%s,%s,%s,%s,1,null,null,null,0,1.0,'claude-opus-5'),
+                      (%s,%s,%s,%s,1,null,null,null,0,1.0,'claude-opus-5')""",
+            (
+                "bbbbbbbb-0000-4000-8000-000000000001",
+                "-demo-proj",
+                start,
+                start,
+                "bbbbbbbb-0000-4000-8000-000000000002",
+                "-demo-proj",
+                start,
+                start,
+            ),
+        )
+
+    os.environ["ELT_SOURCE_SCHEMA"] = "analytics"
+    try:
+        materialize(conn, DAY)
+    finally:
+        os.environ["ELT_SOURCE_SCHEMA"] = "public"
+
+    row = rows(conn, "analytics.mart_daily_usage")[0]
+    _, _, sessions, input_tokens, output_tokens, cache_read, *_ = row
+    assert (sessions, input_tokens, output_tokens, cache_read) == (2, 0, 0, 0)

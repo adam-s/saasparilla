@@ -167,11 +167,18 @@ def upstream(stream: str) -> list[dg.AssetKey]:
 
     Declared conditionally because the dependency is REAL only when Airbyte is
     the source: in `public` mode the mart reads the app schema and depends on
-    nothing Dagster knows about. A hardcoded dep would make the whole
-    definitions load fail on a machine with no Airbyte, which is the one
-    property the marts must not lose. It is also what gives
-    AutomationCondition.eager() something to be eager ABOUT — without it,
-    "rematerialize when upstream lands" has no upstream.
+    nothing Dagster knows about.
+
+    NOT because a hardcoded dep would break the load — it would not. Dagster
+    resolves an unknown dep to an EXTERNAL asset and loads happily (verified;
+    an earlier version of this docstring, the README and the gate evidence all
+    claimed otherwise — M7 review round 3). What a hardcoded dep would
+    actually do is lie: the graph would show every mart waiting on an Airbyte
+    stream that nothing produces, and `AutomationCondition.eager()` would be
+    eager about an upstream that never lands.
+
+    Resolved at IMPORT time, so a process that has already imported this
+    module cannot change modes — the test for this runs a subprocess.
     """
     return [dg.AssetKey(f"raw_{stream}")] if source_schema() == "analytics" else []
 

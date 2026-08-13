@@ -9,7 +9,9 @@ These are cheap: no database, no Airbyte, no Dagster instance — just the
 definitions resolving.
 """
 
-import os
+import subprocess
+import sys
+from pathlib import Path
 
 import dagster as dg
 
@@ -47,28 +49,65 @@ def test_the_asset_wrappers_call_the_extracted_functions(monkeypatch) -> None:
         assert called[-1] == (expected, "2026-03-04")
 
 
+DEPS_PROBE = """
+import os, sys
+os.environ["ELT_SOURCE_SCHEMA"] = sys.argv[1]
+from pipeline.defs import marts
+print(sorted(d.asset_key.to_user_string()
+             for s in marts.mart_daily_usage.specs for d in s.deps))
+"""
+
+
 def test_marts_depend_on_the_airbyte_streams_only_in_analytics_mode() -> None:
-    # A hardcoded dep would fail the whole definitions load on a machine with
-    # no Airbyte; no dep at all would leave AutomationCondition.eager() with
-    # nothing to be eager about.
-    os.environ["ELT_SOURCE_SCHEMA"] = "public"
-    assert marts.upstream("sessions") == []
-    os.environ["ELT_SOURCE_SCHEMA"] = "analytics"
-    assert [key.to_user_string() for key in marts.upstream("sessions")] == ["raw_sessions"]
-    os.environ["ELT_SOURCE_SCHEMA"] = "public"
+    """Asserts the ASSET's deps, in a subprocess, per mode.
+
+    `deps=` is frozen when the decorator runs, so flipping the env var inside
+    an already-imported process cannot change it — an earlier version of this
+    test called `upstream()` directly and passed even with both deps
+    hardcoded (M7 review round 3). A subprocess is the only way to observe
+    what the asset actually carries.
+    """
+    for mode, expected in (("public", "[]"), ("analytics", "['raw_sessions']")):
+        result = subprocess.run(
+            [sys.executable, "-c", DEPS_PROBE, mode],
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=Path(__file__).resolve().parents[1],
+        )
+        assert result.stdout.strip() == expected, f"{mode} mode: {result.stdout.strip()}"
 
 
-def test_the_project_definitions_resolve_without_airbyte_credentials(
-    monkeypatch: object,
-) -> None:
-    """`dg` autoloads pipeline/.env, so clearing the shell is not enough —
-    the variables have to go from the process (M7 review noted this trap)."""
-    for name in ("AIRBYTE_WORKSPACE_ID", "AIRBYTE_CLIENT_ID", "AIRBYTE_CLIENT_SECRET"):
-        os.environ.pop(name, None)
+LOAD_PROBE = """
+import os, sys
+for name in ("AIRBYTE_WORKSPACE_ID", "AIRBYTE_CLIENT_ID", "AIRBYTE_CLIENT_SECRET"):
+    os.environ.pop(name, None)
+os.environ["ELT_SOURCE_SCHEMA"] = "public"
+# Through the project's OWN entrypoint — what `dg` resolves — so a broken
+# definitions.py fails here rather than only in the UI.
+from pipeline.definitions import defs as project_defs
+resolved = project_defs()
+keys = sorted(k.to_user_string() for a in (resolved.assets or []) for k in a.keys)
+print(",".join(keys))
+"""
 
-    import importlib
 
-    from pipeline.defs import airbyte_ingest
+def test_the_whole_project_loads_with_no_airbyte_credentials() -> None:
+    """Loads `load_from_defs_folder` — what `dg` itself runs — not just one
+    submodule. An earlier version imported `airbyte_ingest` directly, so a
+    broken `definitions.py` left the suite green (M7 review round 3).
 
-    importlib.reload(airbyte_ingest)
-    assert airbyte_ingest.defs().assets is None, "Airbyte assets must be absent, not broken"
+    In a SUBPROCESS because `dg` autoloads pipeline/.env: clearing the shell
+    is not enough, the variables have to be gone from the process.
+    """
+    result = subprocess.run(
+        [sys.executable, "-c", LOAD_PROBE],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    keys = result.stdout.strip().split(",")
+    assert keys == ["mart_daily_usage", "mart_tool_stats"], (
+        f"the marts must load, and nothing Airbyte-shaped may: {keys}"
+    )

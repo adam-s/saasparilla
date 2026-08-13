@@ -1,4 +1,4 @@
-M7 gate evidence — 2026-08-13
+M7 gate evidence — 2026-08-13 (rewritten at HEAD after THREE review rounds)
 
 Gate: "ELT acceptance block (mart tests run in either mode)"
 
@@ -9,205 +9,168 @@ cluster in Docker; abctl IS helm-on-kind, wrapped). Postgres source →
 Postgres destination landing the app schema in `analytics.raw_*`, with
 **incremental + dedup** on business cursors (`sessions.ended_at`,
 `tool_calls.started_at`) and PK dedup on `id`. Created by
-`scripts/airbyte-setup.mjs` — find-or-create by name, idempotent — because
-a connection clicked together in a browser cannot be reviewed, diffed, or
-reproduced on a fresh install.
+`scripts/airbyte-setup.mjs` — find-or-create by name, paginated, idempotent
+— because a connection clicked together in a browser cannot be reviewed,
+diffed, or reproduced on a fresh install.
 
 T8.2 Dagster — `pipeline/`, a `create-dagster` project whose two
 daily-partitioned assets build `analytics.mart_daily_usage` and
 `analytics.mart_tool_stats`. Recompute-and-replace: a partition's
 materialization deletes that day's rows and reinserts them in ONE
 transaction, so re-running is a no-op on the row set. Airbyte connections
-load as Dagster assets (`AirbyteWorkspace`), and the marts declare deps on
-those streams only in `analytics` mode — so the graph still loads on a
-machine with no Airbyte, and `AutomationCondition.eager()` has a real
-upstream when there is one.
+load as Dagster assets (`AirbyteWorkspace`); the marts declare deps on those
+streams only in `analytics` mode, so the graph does not claim an upstream
+that nothing produces.
 
 T8.3 custom connector — `connectors/source-saasparilla`, a real
 `airbyte-cdk` source over our OWN `/query` API. No PAT, no third-party rate
-limit. Built, imported into the cluster's containerd, registered as a
-custom source definition, and RUN BY THE PLATFORM: check succeeded inside
-the cluster and a sync landed `analytics.raw_daily_usage` — 26 rows over 26
-distinct days (2026-07-19..2026-08-13) at image 0.2.0, after the review
-found the first version's key collapsing rows (below).
+limit. `scripts/airbyte-register-connector.mjs` builds it, refuses to
+proceed if the image's `io.airbyte.version` label disagrees with its tag,
+imports it into the cluster's containerd (`kind` the CLI is not installed —
+abctl bundles the cluster, not the tool), registers a custom source
+definition through the CONFIG api, runs the connector's own check INSIDE the
+cluster, and syncs. Live result: `analytics.raw_daily_usage`, 26 rows over
+26 distinct days.
 
-Migration 0005 declares the `analytics` schema and both mart tables in
-version control, so the ELT tools land somewhere that was declared for them
-rather than somewhere they invented at first sync.
+Migration 0005 declares the `analytics` SCHEMA and the two mart tables in
+version control. (The three `analytics.raw_*` tables are created by Airbyte
+at first sync — they are the tool's output, not our DDL.)
 
-## verifiers (at HEAD)
+## verifiers, all run at THIS commit
 
-- `pnpm check`: exit 0 — typecheck + lint + 229 api / 47 web / 121 core /
-  42 obs-admin tests + 66 scrubber / 9 pipeline / 13 connector pytest +
-  ruff (check and format) on all three Python projects + web & obs-admin
-  builds + metric-id grep + scripts:syntax.
-- `node scripts/elt-acceptance.mjs --mode analytics`: 18/18, exit 0.
+- `pnpm check`: exit 0 — 229 api / 47 web / 121 core / 42 obs-admin, plus
+  66 scrubber / 15 pipeline / 13 connector pytest, ruff (check + format) on
+  all three Python projects, web & obs-admin builds, metric-id grep,
+  scripts:syntax.
+- `node scripts/elt-acceptance.mjs --mode analytics`: 21/21, exit 0.
 - `node scripts/elt-acceptance.mjs --mode public`: 13/13, exit 0.
 - `node scripts/pipeline-drills.mjs` (M6 regression): 31/31, exit 0.
 - `pnpm obs:acceptance` (M5 regression): 6/6, exit 0 — api=up, scrubber=up.
 
 ## the ELT acceptance block, clause by clause
 
-1. **"`analytics.raw_*` rows appear after one sync"** — first sync 70,092
-   rows; `raw_sessions` 1913 and `raw_tool_calls` 68,179 landed. The check
-   is NOT a row-count equality against the app schema: that schema is LIVE
-   (the 30 s ingest sweep adds rows mid-run) and a bare equality reported a
-   37-row "deficit" that was this session's own transcripts being ingested.
-   What a cursor-based incremental sync actually guarantees is **no gaps
-   below its own high-water mark**, and that is what is asserted: every
-   source row at or under the copy's max cursor is present (1914/1914
-   sessions, 68,363/68,363 tool calls at the final run).
-   That gap check is blind ABOVE the watermark, so the clause also RUNS a
-   sync and asserts the copy is FRESH (under 900 s behind the app schema) —
-   see BLOCKER 2 below for why both halves are needed.
+1. **"`analytics.raw_*` rows appear after one sync"** — the clause RUNS a
+   sync (it is a clause about a sync), then asserts two things, because
+   either alone is blind:
+   * **no gaps below the watermark** — every source row at or under the
+     copy's max cursor is present. This is the invariant a cursor-based
+     incremental sync actually guarantees; a bare row-count equality is
+     wrong because the app schema is LIVE (the 30 s ingest sweep adds rows
+     mid-run, and an early version reported a 37-row "deficit" that was this
+     session's own transcripts).
+   * **the copy is FRESH** — app-schema cursor minus warehouse cursor under
+     900 s, guarded by a check that the warehouse watermark exists at all
+     (an empty table would otherwise read as vacuously 0 s behind). Without
+     this, a sync stopped a week ago scored a full green: the gap check
+     cannot see above its own watermark.
    Incremental proven separately: a second sync moved 2 rows, not 70,092,
-   and produced no duplicates.
-2. **"a 7-partition mart backfill is idempotent (re-run → identical rows)"**
-   — the busiest week is chosen from the data (an all-empty week would
-   re-run identically and prove nothing; a positive precondition asserts
-   the backfill produced rows). 123 mart rows; re-running all seven
-   partitions reproduces an identical md5 over the full row set. The
-   T8.2 AC's other half is also asserted: deleting one partition CHANGES
-   the snapshot (guard), and re-materializing it restores the exact hash.
-3. **"mart-backed numbers equal query-time numbers on fixtures"** — the
-   mart is compared against the RUNNING API's `/query` on real data: seven
-   daily totals match, and one project's series matches when filtered by
-   `project.id`; `mart_tool_stats` is compared too (96 rows against
-   `tools.calls`), and the day SETS are compared both ways so an absent
-   partition cannot pass. Two preconditions come first, because both bit:
+   with no duplicates.
+1b. **The custom connector's table** — `analytics.raw_daily_usage` exists and
+   holds exactly one row per day (26/26). Nothing asserted this until round
+   three; its rows were attested only by prose.
+2. **"a 7-partition mart backfill is idempotent"** — the busiest week is
+   chosen from the table the marts actually read, and clamped to end at
+   least two days before today (clause 1 permits the copy to lag, so a
+   window touching the present would flake against a live `/query`). All
+   counts, hashes and preconditions are scoped to THAT WINDOW, so rows from
+   an earlier run cannot satisfy them. Re-running all seven partitions
+   reproduces an identical md5 over every mart column; deleting one
+   partition CHANGES the hash (guard), and re-materializing restores it.
+3. **"mart-backed numbers equal query-time numbers"** — against the RUNNING
+   API on real data: daily totals, one project's series filtered by
+   `project.id`, and `mart_tool_stats` against `tools.calls`. Day SETS are
+   compared BOTH WAYS at both levels — iterating one side only is a subset
+   check that cannot see an absent partition. Two preconditions first:
    * the API must report `annotations.timezone: UTC`. The mart's day is a
-     UTC calendar day; the API buckets in the server's timezone. Comparing
-     a UTC mart to America/New_York buckets compares different windows and
-     manufactures a product bug out of a config difference. The script
+     UTC calendar day; the API buckets in the server's timezone. The script
      refuses to compare otherwise and says to restart with TZ=UTC.
-   * the per-project comparison filters by `project.id`, never by the
-     `group` label: `groupBy: project` labels rows with the leaf directory
-     name and those collide (27 projects on this machine are named "1" —
-     DECISIONS 2026-08-12 M3), so a label join silently compares the wrong
-     rows.
-4. **"mart tests run in either mode"** — the gate's own phrasing, made
-   executable two ways. `pipeline/tests/test_marts.py` builds
-   `analytics.raw_*` stand-ins (same columns PLUS the `_airbyte_*` metadata
-   the destination adds, so the SQL is proven to ignore extra columns
-   rather than never to have met them) and asserts the marts are
-   byte-identical in both modes. And `elt-acceptance.mjs --mode public|
-   analytics` runs the whole acceptance either way — public skips the sync
-   clauses by design, which is why it reports 13 and analytics 18. The run
-   also asserts WHICH mode it ran in: because the warehouse copy is
+   * the per-project comparison filters by `project.id`, never the `group`
+     label: `groupBy: project` labels rows with the leaf directory name and
+     those collide (27 projects here are named "1" — DECISIONS M3).
+4. **"mart tests run in either mode"** — two ways. `pipeline/tests/
+   test_marts.py` builds `analytics.raw_*` stand-ins and asserts the marts
+   are byte-identical in both modes; and the acceptance runs whole in either
+   mode (13 public / 21 analytics — public skips the sync clauses by
+   design). The run also asserts WHICH mode it ran in: because the copy is
    faithful, an analytics run whose env var failed to propagate would report
    an identical green result while having read the app schema.
 
 ## seen red (a check counts only once it has failed)
 
-- Mart idempotency: `replace_partition` made append-only → 4 of 8 pipeline
-  tests fail, including the either-mode equality.
-- Mart-vs-query equality: `sum(output_tokens) - 1` in the mart SQL → both
-  equality checks fail with exact numbers (mart 4371352 vs api 4371356).
-- Connector `check`: tests force both failure paths — API unreachable, and
-  a metric this connector reads no longer published.
-- Clause 3's day-set equality: a partition deleted with materialize stubbed
-  → FAIL naming 2026-07-22, where the old subset check said PASS.
-- Clause 1's freshness: warehouse rows deleted with the sync stubbed →
-  FAIL at 17,004 s behind, while the gap check beside it still said PASS.
-- The mart's UTC window: reverted to the bare-date comparison → the
-  three-timezone test fails.
-- The connector's key: a 3-row day → the stream raises rather than emitting
+- Mart idempotency: `replace_partition` made append-only → 4 of 8 tests fail.
+- Mart-vs-query equality: `sum(output_tokens) - 1` → both equality checks
+  fail with exact numbers (mart 4371352 vs api 4371356).
+- Day-set equality: a partition deleted with materialize stubbed → FAIL
+  naming 2026-07-22, where the old subset check said PASS.
+- Freshness: warehouse rows deleted with the sync stubbed → FAIL at 17,004 s
+  behind, while the gap check beside it still said PASS.
+- The UTC window: reverted to the bare-date comparison → the three-timezone
+  test fails (`session tz Asia/Tokyo changed the partition`).
+- The all-NULL coalesce: both coalesces removed → the partition aborts on a
+  not-null violation and the test fails.
+- Asset deps: hardcoded → the subprocess deps test fails.
+- Project load: the `_configured` guard removed → loading without
+  credentials fails.
+- Connector key: a 3-row day → the stream raises rather than emitting
   records a dedup destination would collapse.
+- Connector `check`: both failure paths (unreachable; a metric it reads no
+  longer published).
 
-## what the connector demonstrates (T8.3, the Span-shaped half)
+## three review rounds, all DO NOT FLIP
 
-Span maintains live forks of `airbyte`, `airbyte-python-cdk` and
-`PyAirbyte`; writing a CDK connector is the literal job. This one:
+**Round 1** — the acceptance block was passing on less than it claimed.
+Clause 3 was a SUBSET check (a day missing from the mart was never visited —
+proved by deleting a partition and watching every check pass); clause 1 was
+blind above its own watermark. Two real defects too: the connector keyed on
+`(ts, project)` where `project` is a colliding label, and an
+`incremental_deduped_history` destination dropped **22 of 30 records** for
+2026-07-14; and the mart's partition WINDOW was resolved by the ambient
+session timezone while its label was UTC (under `PGTZ=America/New_York`,
+5 rows leaked into a neighbouring partition whose DELETE never ran).
 
-- implements all four protocol verbs, each verified by hand through the
-  image (`docker run … spec`) and through the platform;
-- makes `check` a REAL round trip — it asks `/metadata/metrics` whether the
-  metric ids it reads still exist, so a renamed metric fails check with a
-  readable message instead of syncing a column of nulls forever;
-- re-reads its cursor day INCLUSIVELY (a day is not final until it is over)
-  and does NOT advance the cursor on an empty day, because advancing there
-  would permanently skip a day whose data had merely not been ingested yet;
-- keys on `ts` alone and emits daily TOTALS, because /query exposes no
-  project id and its labels collide — a connector must not declare a key
-  its source cannot supply (the review found the earlier version losing 22
-  of 30 records to dedup); per-project analysis is served by
-  `analytics.raw_sessions`, which carries real ids.
+**Round 2** — one of round 1's FIXES did not do what its comment,
+DECISIONS entry and this file all said. `sum(coalesce(i,0)) +
+sum(coalesce(o,0))` is identical to `sum(i) + sum(o)`; neither equals the
+catalog's `sum(i + o)`. The coalesce reconciles nothing with the API — it
+guards this mart's own `not null` columns against a warehouse copy Airbyte
+made nullable. Round 2 also found the Dagster layer had NO test at all (a
+broken decorator would leave `pnpm check` green), an image labelled 0.1.0
+while registered as 0.2.0, and a freshness check that read 0 s against an
+empty table.
 
-The GitHub-source half of T8.3 is deliberately not built (DECISIONS
-2026-08-13): a stub serving canned GitHub REST fixtures would exercise the
-same CDK machinery to tell a product story rather than teach a mechanism.
+**Round 3** — round 2's fix was ALSO wrong, in the same way. SQL `sum()`
+already ignores NULLs, so the new test seeded a MIXED group and exercised
+nothing: deleting both coalesces left the suite green. The case the coalesce
+actually guards is an ALL-NULL group, now seeded and pinned. Round 3 further
+found that the conditional-deps rationale was false in four places (a
+hardcoded dep does NOT break the load — Dagster resolves it to an external
+asset; verified), that its test could not observe the assets at all (deps
+freeze at import, so the check now runs in a subprocess), that the new
+register script had reintroduced the unpaginated find-or-create and would
+sync the OLD image after a version bump, and — the second blocker — that
+**this evidence file had not been refreshed at HEAD**, still carrying the
+refuted coalesce claim and stale counts. The build protocol names that
+exact failure; it is why this file is now rewritten from runs at this
+commit rather than edited in place.
 
-## what the fresh-context review caught (verdict: DO NOT FLIP)
+Also fixed from round 3: clause 2's precondition and hash are window-scoped;
+`analytics.raw_daily_usage` is asserted rather than described; a dangling
+"see gates/M7.txt" pointer in the connector tests became a real reference;
+and the drills' failure classifier learned `ECONNRESET` (it had failed a
+drill for wreckage it caused itself).
 
-A fresh-context Opus reviewer read the diff against the acceptance block,
-re-ran every verifier, and probed the live stack. It was RIGHT to refuse,
-and it refuted two claims this file previously made. All findings were
-reproduced independently before being fixed.
+## what is deliberately not built
 
-BLOCKER 1 — **clause 3 was a subset check, not equality.** It iterated the
-mart and looked each day up in `/query`, so a day PRESENT in the API and
-MISSING from the mart was never visited. The reviewer proved it by
-stubbing the materialize step so clause 2's deleted partition was never
-restored: 2026-07-22 vanished from the mart and every clause-3 check still
-reported PASS. Fixed by comparing the day SETS in both directions; seen red
-(it names the missing day). This is the class worth remembering: a verifier
-that loops over ONE side of a comparison can only find disagreements, never
-absences.
+The GitHub-source half of T8.3 (DECISIONS 2026-08-13): a stub serving canned
+GitHub REST fixtures would exercise the same CDK machinery to tell a product
+story rather than teach a mechanism. The connector-authoring lesson — the
+one Span hires for — is covered by source-saasparilla.
 
-BLOCKER 2 — **clause 1 could not see a stale sync.** "No gaps below the
-watermark" is structurally blind ABOVE that watermark, so a sync that
-stopped a week ago scored a full green while the mart was built on week-old
-data. Two fixes: the clause now RUNS a sync (the block says "rows appear
-after ONE sync", so the clause has to be about a sync), and asserts the
-copy is FRESH — app-schema cursor minus warehouse cursor under 900 s. Seen
-red at 17,004 s behind with the sync stubbed out, while the old gap check
-still said PASS beside it.
+One local-instance wart, recorded rather than hidden: an orphaned custom
+source definition (`saasparilla /query`, tag 0.1.0) remains registered with
+no source and no connection. Airbyte OSS answered 403 to delete and 500 to
+update.
 
-MAJOR 1 — **the connector declared a primary key its source cannot
-supply**, and it cost real rows. `groupBy: project` labels rows with the
-leaf directory name and exposes no id; 27 projects here are named "1". The
-stream keyed on (ts, project), so an `incremental_deduped_history`
-destination dropped **22 of 30 records** for 2026-07-14 — 53 of 168
-sessions. Verified against the live API before fixing. The stream is now
-daily TOTALS keyed on `ts` alone, refuses loudly if `/query` ever returns
-more than one row for a day, and per-project analysis is served by
-`analytics.raw_sessions`, which carries real project ids from the Postgres
-source. Image 0.2.0, re-registered, re-synced: 26 rows / 26 distinct days,
-no collisions.
-
-MAJOR 2 — **the mart's partition window was resolved by the ambient session
-timezone** while its day label was pinned to UTC. Reproduced: under
-`PGTZ=America/New_York` one partition selected 61 rows spanning two UTC
-days, wrote 5 of them into a neighbouring partition whose DELETE never ran,
-and under-reported the day by 12 sessions. Correct at HEAD only because the
-container happens to default to UTC — correctness by ambient config is not
-correctness. Both windows are explicitly UTC now, pinned by a test that
-materializes the same partition under three session timezones. Seen red.
-
-MINORS, all fixed: `mart_tool_stats` had never been compared to `/query` at
-all (now 96 rows, exact); the idempotency hash omitted three columns and so
-could not see non-determinism in them; the busiest week was chosen from the
-app schema even in analytics mode; an analytics run could not prove it had
-actually read `analytics.raw_*` (it now asserts the resolved table); the
-mart's split token sums diverge from the API's summed expression once a
-column is nullable, which Airbyte's copy makes them (now coalesced per
-row); find-or-create read one page and would create duplicates past 100
-items; a dead function carried a docstring claiming a caller it did not
-have; the module docstring claimed EVERY aggregate matched the catalog when
-three columns have no counterpart; `AIRBYTE_WORKSPACE_ID` was undocumented
-and its absence silently emptied the Airbyte half of the asset graph; and
-`pipeline/README.md` was untouched scaffolder boilerplate.
-
-One more defect surfaced from fixing the others: the B2 red-check deleted
-warehouse rows BELOW the cursor, and an incremental sync will never re-read
-those — the state sits past them. Repair is a `clear` job followed by a
-sync (70,299 rows re-read). Recorded in DECISIONS, because the same trap
-waits for anyone who experiments on `analytics.raw_*`.
-
-## final runs at HEAD (after the review fixes)
-
-- `pnpm check`: exit 0.
-- `node scripts/elt-acceptance.mjs --mode analytics`: 18/18.
-- `node scripts/elt-acceptance.mjs --mode public`: 13/13.
-- `node scripts/pipeline-drills.mjs` (M6): 31/31.
-- `pnpm obs:acceptance` (M5): 6/6.
+06-verification.md §ELT says "on fixtures"; these runs compare against the
+maintainer's real ingested data, which is a stronger test of the same
+property. Said plainly rather than glossed.

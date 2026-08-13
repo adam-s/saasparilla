@@ -167,6 +167,36 @@ async function clauseRawRowsExist() {
   }
 }
 
+/** The custom connector's landed table (T8.3). Nothing else in the repo
+ *  mentions it, so without this its 26 rows were attested only by prose. */
+async function clauseCustomConnectorTable() {
+  if (MODE !== "analytics") return;
+  log("clause 1b — the custom connector's own stream landed");
+  const exists = await psql(
+    "select count(*) from information_schema.tables " +
+      "where table_schema = 'analytics' and table_name = 'raw_daily_usage'",
+  );
+  if (exists !== "1") {
+    record(
+      "analytics.raw_daily_usage exists (run scripts/airbyte-register-connector.mjs --sync)",
+      false,
+      "table absent",
+    );
+    return;
+  }
+  const shape = await psql(
+    "select count(*) || ' ' || count(distinct ts) from analytics.raw_daily_usage",
+  );
+  const [rowCount, dayCount] = shape.split(" ").map(Number);
+  // One row per day is the invariant its primary key rests on — the earlier
+  // per-project key collapsed 22 of 30 records here (M7 review).
+  record(
+    "analytics.raw_daily_usage holds exactly one row per day",
+    rowCount > 0 && rowCount === dayCount,
+    `${rowCount} rows / ${dayCount} distinct days`,
+  );
+}
+
 /** Seven consecutive days that actually contain data, so the backfill is not
  *  idempotent merely by being empty (an all-zero backfill re-runs identically
  *  and proves nothing). */
@@ -199,18 +229,18 @@ async function busiestWeek() {
   return days;
 }
 
-const martSnapshot = () =>
+const martSnapshot = (days) =>
   psql(
     "select md5(string_agg(row, '|' order by row)) from (" +
       // EVERY column: a hash that omits one cannot see non-determinism in it.
       "  select day::text || ':' || project_id || ':' || sessions || ':' || input_tokens || ':' || " +
       "         output_tokens || ':' || cache_read_tokens || ':' || cache_creation_tokens || ':' || " +
       "         coalesce(est_cost_usd::text, 'null') as row" +
-      "  from analytics.mart_daily_usage" +
+      `  from analytics.mart_daily_usage where day between '${days[0]}'::date and '${days[6]}'::date` +
       "  union all" +
       "  select day::text || ':' || tool_name || ':' || calls || ':' || errors || ':' || " +
       "         duration_ms_sum || ':' || coalesce(duration_ms_p95::text, 'null')" +
-      "  from analytics.mart_tool_stats" +
+      `  from analytics.mart_tool_stats where day between '${days[0]}'::date and '${days[6]}'::date` +
       ") s",
   );
 
@@ -220,26 +250,34 @@ async function clauseBackfillIsIdempotent(days) {
     const result = await materialize(day);
     if (result.code !== 0) throw new Error(`materialize ${day} failed: ${result.out.slice(-400)}`);
   }
-  const first = await martSnapshot();
+  const first = await martSnapshot(days);
+  // Scoped to the WINDOW: counting whole tables lets rows from an earlier run
+  // satisfy "the backfill produced rows" for an entirely empty week, which
+  // would make the idempotency comparison vacuous (M7 review round 3).
   const rows = Number(
     await psql(
-      "select (select count(*) from analytics.mart_daily_usage) + " +
-        "(select count(*) from analytics.mart_tool_stats)",
+      `select (select count(*) from analytics.mart_daily_usage ` +
+        `  where day between '${days[0]}'::date and '${days[6]}'::date) + ` +
+        `(select count(*) from analytics.mart_tool_stats ` +
+        `  where day between '${days[0]}'::date and '${days[6]}'::date)`,
     ),
   );
   // Positive precondition: an empty mart hashes identically forever.
   record("the backfill produced rows to compare", rows > 0, `${rows} mart rows`);
 
   for (const day of days) await materialize(day);
-  const second = await martSnapshot();
+  const second = await martSnapshot(days);
   record("re-running all 7 partitions reproduces identical rows", first === second, `${first} vs ${second}`);
 
   // Deleting a mart and re-materializing reproduces it (IMPLEMENTATION T8.2 AC).
   await psql(`delete from analytics.mart_daily_usage where day = '${days[3]}'::date`);
-  const afterDelete = await martSnapshot();
+  const afterDelete = await martSnapshot(days);
   record("deleting one partition actually changes the snapshot", afterDelete !== first, "guard");
   await materialize(days[3]);
-  record("re-materializing the deleted partition restores it exactly", (await martSnapshot()) === first);
+  record(
+    "re-materializing the deleted partition restores it exactly",
+    (await martSnapshot(days)) === first,
+  );
 }
 
 async function queryApi(body) {
@@ -433,6 +471,7 @@ try {
     resolved.out.trim().split("\n").pop(),
   );
   await clauseRawRowsExist();
+  await clauseCustomConnectorTable();
   const days = await busiestWeek();
   await clauseBackfillIsIdempotent(days);
   await clauseMartEqualsQueryTime(days);

@@ -95,6 +95,25 @@ async function auth() {
   return token;
 }
 
+/** Walks pages until a short one. A single limit=100 read silently "finds
+ *  nothing" past the hundredth item and creates a duplicate — the exact
+ *  defect round 1 fixed in airbyte-setup.mjs and round 3 caught here. */
+async function findByName(collection, name) {
+  const PAGE = 100;
+  for (let offset = 0; ; offset += PAGE) {
+    const page = await call(
+      PUBLIC_API,
+      `/${collection}?workspaceIds=${workspaceId}&limit=${PAGE}&offset=${offset}`,
+      undefined,
+      { method: "GET" },
+    );
+    const items = page.data ?? [];
+    const match = items.find((item) => item.name === name);
+    if (match !== undefined) return match;
+    if (items.length < PAGE) return undefined;
+  }
+}
+
 async function call(base, path, body, { method = "POST" } = {}) {
   const res = await fetch(`${base}${path}`, {
     method,
@@ -145,11 +164,8 @@ const definitionId =
 console.log(`definition  ${definitionId} ${existing ? "(reused)" : "(created)"}`);
 
 // 3. source + check -------------------------------------------------------
-const sources = await call(PUBLIC_API, `/sources?workspaceIds=${workspaceId}&limit=100`, undefined, {
-  method: "GET",
-});
 const sourceName = `${SOURCE_NAME}-${TAG.replaceAll(".", "-")}`;
-let sourceId = (sources.data ?? []).find((source) => source.name === sourceName)?.sourceId;
+let sourceId = (await findByName("sources", sourceName))?.sourceId;
 if (sourceId === undefined) {
   sourceId = (
     await call(CONFIG_API, "/sources/create", {
@@ -172,16 +188,22 @@ if (checked.status !== "succeeded")
 console.log(`source      ${sourceId} (check ${checked.status})`);
 
 // 4. connection + sync ----------------------------------------------------
-const destinations = await call(
-  PUBLIC_API, `/destinations?workspaceIds=${workspaceId}&limit=100`, undefined, { method: "GET" },
-);
-const destinationId = (destinations.data ?? []).find((d) => d.name === DESTINATION_NAME)?.destinationId;
+const destinationId = (await findByName("destinations", DESTINATION_NAME))?.destinationId;
 if (destinationId === undefined) fail(`no destination named ${DESTINATION_NAME} — run airbyte-setup first`);
 
-const connections = await call(
-  PUBLIC_API, `/connections?workspaceIds=${workspaceId}&limit=100`, undefined, { method: "GET" },
-);
-let connectionId = (connections.data ?? []).find((c) => c.name === CONNECTION_NAME)?.connectionId;
+const existingConnection = await findByName("connections", CONNECTION_NAME);
+// A version bump creates a NEW source (the name carries the tag), and a
+// connection found by name would still point at the OLD one — the script
+// would then report a successful sync of the previous image. Airbyte cannot
+// re-point a connection's source, so the honest move is to replace it.
+if (existingConnection !== undefined && existingConnection.sourceId !== sourceId) {
+  console.log("▸ connection points at a different source (version bump) — replacing it");
+  await call(PUBLIC_API, `/connections/${existingConnection.connectionId}`, undefined, {
+    method: "DELETE",
+  });
+}
+let connectionId =
+  existingConnection?.sourceId === sourceId ? existingConnection.connectionId : undefined;
 if (connectionId === undefined) {
   connectionId = (
     await call(PUBLIC_API, "/connections", {
