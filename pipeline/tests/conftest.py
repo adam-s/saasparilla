@@ -11,6 +11,7 @@ fixture has to learn it too; the assumption is written down here so the drift
 is findable.
 """
 
+import contextlib
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -24,8 +25,11 @@ ADMIN_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://saas:saas@localhos
 # Per-process, NOT a fixed name: the session fixture drops the database
 # `with (force)`, which TERMINATES another run's sessions. Two concurrent
 # runs — a developer and CI, or two CI jobs on one Postgres — destroyed each
-# other non-deterministically (M7 review round 4 reproduced it: 23 errors,
-# `database "saasparilla_mart_test" does not exist`).
+# other non-deterministically: whichever run started second dropped the
+# first's database out from under it and the rest of that suite errored with
+# `database "saasparilla_mart_test" does not exist` (M7 review round 4
+# reproduced it; the error COUNT varies with where the drop lands, so it is
+# not quoted here — round 5 measured a different one).
 TEST_DB = f"saasparilla_mart_test_{os.getpid()}"
 TEST_URL = ADMIN_URL.rsplit("/", 1)[0] + f"/{TEST_DB}"
 
@@ -35,8 +39,40 @@ def _admin(sql: str) -> None:
         cur.execute(sql)
 
 
+def _sweep_abandoned() -> None:
+    """Drop test databases left by runs that are no longer alive.
+
+    The fixed name used to self-heal: a SIGKILLed run's database was dropped by
+    the next run, which wanted the same name. Per-process names removed that,
+    so a killed run would leak a database no later run ever names. This sweeps
+    them by the pid embedded in the name.
+
+    Deliberately WITHOUT `(force)` and ignoring every error: if a pid has been
+    recycled onto a live run, that run holds connections and the drop simply
+    fails — a leaked database is a far better outcome than terminating
+    someone's suite.
+    """
+    with psycopg.connect(ADMIN_URL, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute("select datname from pg_database where datname like 'saasparilla_mart_test_%'")
+        names = [row[0] for row in cur.fetchall()]
+    for name in names:
+        suffix = name.rsplit("_", 1)[-1]
+        if not suffix.isdigit() or int(suffix) == os.getpid():
+            continue
+        try:
+            os.kill(int(suffix), 0)
+            continue  # alive — not ours to drop
+        except PermissionError:
+            continue  # alive, owned by another user
+        except ProcessLookupError:
+            pass
+        with contextlib.suppress(psycopg.Error):
+            _admin(f"drop database if exists {name}")
+
+
 @pytest.fixture(scope="session", autouse=True)
 def database() -> Iterator[str]:
+    _sweep_abandoned()
     _admin(f"drop database if exists {TEST_DB} with (force)")
     _admin(f"create database {TEST_DB}")
     files = sorted(MIGRATIONS.glob("*.sql"))

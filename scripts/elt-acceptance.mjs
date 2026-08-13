@@ -96,10 +96,32 @@ async function clauseRawRowsExist() {
   // sync nothing here can see staleness at all (M7 review, B2).
   log("   running a sync so this clause is about a sync");
   const synced = await run("node", ["scripts/airbyte-setup.mjs", "--sync", "--json"]);
+  const summary = synced.code === 0 ? JSON.parse(synced.out) : null;
   record(
     "a sync ran to completion",
     synced.code === 0,
-    synced.code === 0 ? (JSON.parse(synced.out).sync?.status ?? "") : synced.out.slice(-200),
+    synced.code === 0 ? (summary.sync?.status ?? "") : synced.out.slice(-200),
+  );
+
+  // The connection's CONFIGURED mode, read back from the instance by
+  // airbyte-setup (not echoed from its own request body), and enumerated —
+  // every stream, whatever the set turns out to be. A connection someone
+  // switched to full_refresh would still pass every row-level check below,
+  // because a full refresh also lands correct rows; the only thing that
+  // notices is asking what mode it is in.
+  const streams = summary?.streams ?? [];
+  const misconfigured = streams.filter(
+    (stream) =>
+      stream.syncMode !== "incremental_deduped_history" ||
+      (stream.cursorField ?? []).length === 0 ||
+      (stream.primaryKey ?? []).length === 0,
+  );
+  record(
+    "every stream is incremental + dedup, on a cursor and a primary key",
+    streams.length > 0 && misconfigured.length === 0,
+    misconfigured.length === 0
+      ? streams.map((s) => `${s.name}:${s.syncMode}@${s.cursorField}`).join(" ")
+      : misconfigured.map((s) => `${s.name} is ${s.syncMode}`).join(" | "),
   );
 
   const counts = await psql(
@@ -108,6 +130,22 @@ async function clauseRawRowsExist() {
   );
   const [rawSessions, rawCalls] = counts.split(" ").map(Number);
   record("analytics.raw_* holds rows after a sync", rawSessions > 0 && rawCalls > 0, counts);
+
+  // …and it BEHAVES incrementally, which the configured mode alone does not
+  // prove. A second sync immediately after the first must move a TRICKLE (the
+  // handful of rows the 30 s ingest sweep added since), not the corpus. This
+  // was carried as prose — "a second sync moved 2 rows, not 70,092" — from a
+  // manual run for three review rounds before round 5 pointed out that no
+  // check measured it.
+  log("   running a SECOND sync — incremental means the second one is cheap");
+  const resync = await run("node", ["scripts/airbyte-setup.mjs", "--sync", "--json"]);
+  const moved = resync.code === 0 ? JSON.parse(resync.out).sync?.rowsSynced : undefined;
+  const corpus = rawSessions + rawCalls;
+  record(
+    "a second sync moves a trickle, not the corpus (incremental, not full refresh)",
+    corpus > 0 && typeof moved === "number" && moved * 100 < corpus,
+    `${moved} rows moved against ${corpus} in the warehouse`,
+  );
 
   // NOT a raw row-count equality: the app schema is LIVE — the 30 s ingest
   // sweep adds rows while this runs, so the copy is legitimately behind by
@@ -292,8 +330,90 @@ async function queryApi(body) {
   return res.json();
 }
 
-/** The API returns cost as a JSON number; the mart stores numeric(14,6). */
-const fromApiCost = (value) => (value === undefined ? undefined : Number(value).toFixed(6));
+/** Money on both sides at the mart's own scale — numeric(14,6) — because a
+ *  float round-trip through JSON would manufacture a mismatch. `null` is a
+ *  VALUE here, not a missing row: 01-domain.md says a day whose models all
+ *  lack a published price costs null, never 0, and comparing as strings keeps
+ *  that distinction visible instead of collapsing it to Number(null) === 0. */
+const costKey = (value) => (value === null || value === undefined ? "null" : Number(value).toFixed(6));
+
+// Every mart column is either COMPARED against /query below or declared
+// MART_ONLY, and `clauseEveryMartColumnIsClassified` enumerates the columns
+// from information_schema to prove the partition is TOTAL. Stating the
+// compared set in prose is how the same defect landed twice: round 4 found
+// three columns excused by a false docstring claim, and round 5 found
+// `errors` excused by the claim that replaced it. A new mart column now fails
+// this run until someone classifies it.
+const COMPARED = {
+  mart_daily_usage: ["sessions", "input_tokens", "output_tokens", "cache_read_tokens", "est_cost_usd"],
+  // errors is compared as errors/calls — the catalog publishes the RATE
+  // (tools.error_rate), and the mart stores the two counts it is made of.
+  mart_tool_stats: ["calls", "errors"],
+};
+const MART_ONLY = {
+  // No catalog metric reads it: cache.hit_ratio is cache_read ÷ (cache_read +
+  // input), so cache_creation_tokens has nothing on the /query side.
+  mart_daily_usage: ["cache_creation_tokens"],
+  // The catalog has no duration metric over tool_calls at all.
+  mart_tool_stats: ["duration_ms_sum", "duration_ms_p95"],
+};
+/** The partition key and the provenance stamp — not measurements, so not
+ *  candidates for comparison in either direction. */
+const NOT_A_MEASURE = ["day", "project_id", "tool_name", "materialized_at"];
+
+async function clauseEveryMartColumnIsClassified() {
+  const rows = (
+    await psql(
+      "select table_name || ':' || column_name from information_schema.columns " +
+        "where table_schema = 'analytics' and table_name in ('mart_daily_usage', 'mart_tool_stats') " +
+        "order by table_name, ordinal_position",
+    )
+  )
+    .split("\n")
+    .filter((line) => line.trim() !== "");
+
+  const problems = [];
+  for (const row of rows) {
+    const [table, column] = row.split(":");
+    if (NOT_A_MEASURE.includes(column)) continue;
+    const compared = (COMPARED[table] ?? []).includes(column);
+    const martOnly = (MART_ONLY[table] ?? []).includes(column);
+    if (compared && martOnly) problems.push(`${row} is in BOTH lists`);
+    else if (!compared && !martOnly) problems.push(`${row} is in NEITHER list`);
+  }
+  // …and every listed column must still exist, so a rename cannot leave a
+  // stale entry standing in for a column nobody compares.
+  const present = new Set(rows);
+  for (const [table, columns] of [...Object.entries(COMPARED), ...Object.entries(MART_ONLY)])
+    for (const column of columns)
+      if (!present.has(`${table}:${column}`)) problems.push(`${table}:${column} is listed but absent`);
+
+  record(
+    "every mart column is either compared to /query or declared mart-only",
+    rows.length > 0 && problems.length === 0,
+    problems.join(" | ") || `${rows.length} columns classified`,
+  );
+}
+
+/** A mart→text round-trip, with the row count asserted rather than trusted.
+ *
+ *  Each of these builds a row by `||`-concatenation, and ONE null column makes
+ *  the WHOLE row null: psql prints a blank line and the filter here drops it,
+ *  turning a present partition into "absent from the mart" — a correct mart
+ *  reported as an un-materialized one. Two mart columns are nullable
+ *  (est_cost_usd, duration_ms_p95), so this is reachable rather than
+ *  theoretical, and the callers coalesce. This asserts the rows SURVIVED
+ *  instead of leaving that to the coalesces being right. */
+async function martRows(label, selectSql, countSql) {
+  const lines = (await psql(selectSql)).split("\n").filter((line) => line.trim() !== "");
+  const expected = Number(await psql(countSql));
+  record(
+    `every ${label} row survived the text round-trip`,
+    expected > 0 && lines.length === expected,
+    `${lines.length} of ${expected}`,
+  );
+  return lines;
+}
 
 async function clauseMartEqualsQueryTime(days) {
   log("clause 3 — mart-backed numbers equal query-time numbers");
@@ -316,12 +436,13 @@ async function clauseMartEqualsQueryTime(days) {
   }
   record("the API buckets in UTC, so its days are the mart's days", true, tz);
 
+  // Which columns are in scope is not decided here in prose — COMPARED and
+  // MART_ONLY above are checked against information_schema, so this comparison
+  // and its completeness claim cannot drift apart.
+  await clauseEveryMartColumnIsClassified();
+
   // Two comparisons, because they fail differently. Per-day totals catch a
   // wrong aggregate; a single project's series catches a wrong GROUP.
-  // EVERY mart column that has a catalog counterpart, not just two. cost,
-  // output tokens and cache-read tokens were never compared until round 4,
-  // and a docstring wrongly claimed the catalog had nothing to compare them
-  // to (it publishes tokens.output and tokens.cache_read as metrics).
   const totals = await queryApi({
     metrics: ["sessions.count", "tokens.total", "tokens.output", "tokens.cache_read", "cost.estimated"],
     timeDimension: window,
@@ -334,26 +455,28 @@ async function clauseMartEqualsQueryTime(days) {
         tokens: Number(row["tokens.total"]),
         output: Number(row["tokens.output"]),
         cacheRead: Number(row["tokens.cache_read"]),
-        cost: Number(row["cost.estimated"]),
+        // NOT Number(...): a null cost is a value the app defines (never 0),
+        // and Number(null) would quietly make it one.
+        cost: costKey(row["cost.estimated"]),
       },
     ]),
   );
   record("the API returned daily rows to compare", byDay.size > 0, `${byDay.size} days`);
 
-  const martDaily = (
-    await psql(
-      // group by the bare column, then build the string — `group by 1` over a
-      // concatenation containing aggregates is a Postgres error, not a shape.
-      "select day::text || ':' || sum(sessions)::text || ':' || " +
-        "sum(input_tokens + output_tokens)::text || ':' || sum(output_tokens)::text || ':' || " +
-        "sum(cache_read_tokens)::text || ':' || round(sum(est_cost_usd), 6)::text " +
-        `from analytics.mart_daily_usage where day between '${days[0]}'::date and '${days[6]}'::date ` +
-        "group by day order by day",
-    )
-  )
-    .split("\n")
-    .filter((line) => line.trim() !== "");
-  record("the mart returned daily rows to compare", martDaily.length > 0, `${martDaily.length} days`);
+  const window7 = `where day between '${days[0]}'::date and '${days[6]}'::date`;
+  const martDaily = await martRows(
+    "mart daily",
+    // group by the bare column, then build the string — `group by 1` over a
+    // concatenation containing aggregates is a Postgres error, not a shape.
+    // The cost is coalesced because it is nullable and one null column nulls
+    // the whole concatenation; martRows() asserts none went missing anyway.
+    "select day::text || ':' || sum(sessions)::text || ':' || " +
+      "sum(input_tokens + output_tokens)::text || ':' || sum(output_tokens)::text || ':' || " +
+      "sum(cache_read_tokens)::text || ':' || " +
+      "coalesce(round(sum(est_cost_usd), 6)::text, 'NULL') " +
+      `from analytics.mart_daily_usage ${window7} group by day order by day`,
+    `select count(distinct day) from analytics.mart_daily_usage ${window7}`,
+  );
 
   const mismatches = [];
   for (const line of martDaily) {
@@ -368,9 +491,9 @@ async function clauseMartEqualsQueryTime(days) {
       ["tokens", Number(tokens), api.tokens],
       ["output", Number(output), api.output],
       ["cache_read", Number(cacheRead), api.cacheRead],
-      // Money: compared at the mart's own scale (numeric(14,6)), because a
-      // float round-trip through JSON would manufacture a mismatch.
-      ["cost", Number(Number(cost).toFixed(6)), Number(fromApiCost(api.cost))],
+      // Money as a string on both sides (see costKey): "null" and "0.000000"
+      // are different answers, and the app's rule is that they must stay so.
+      ["cost", costKey(cost === "NULL" ? null : cost), api.cost],
     ]) {
       if (mart !== fromApi) mismatches.push(`${day}: ${label} mart ${mart} vs api ${fromApi}`);
     }
@@ -417,15 +540,14 @@ async function clauseMartEqualsQueryTime(days) {
       { sessions: Number(row["sessions.count"]), tokens: Number(row["tokens.total"]) },
     ]),
   );
-  const martSingle = (
-    await psql(
-      "select day::text || ':' || sessions || ':' || (input_tokens + output_tokens) " +
-        `from analytics.mart_daily_usage where project_id = '${project}' ` +
-        `and day between '${days[0]}'::date and '${days[6]}'::date order by 1`,
-    )
-  )
-    .split("\n")
-    .filter((line) => line.trim() !== "");
+  const martSingle = await martRows(
+    "one project's",
+    "select day::text || ':' || sessions || ':' || (input_tokens + output_tokens) " +
+      `from analytics.mart_daily_usage where project_id = '${project}' ` +
+      `and day between '${days[0]}'::date and '${days[6]}'::date order by 1`,
+    `select count(*) from analytics.mart_daily_usage where project_id = '${project}' ` +
+      `and day between '${days[0]}'::date and '${days[6]}'::date`,
+  );
 
   const single_mismatches = [];
   // Day-set equality here too: iterating only the mart is the same subset
@@ -449,27 +571,55 @@ async function clauseMartEqualsQueryTime(days) {
   // compared to the API at all — a whole mart could have been wrong and both
   // other clauses would still pass (M7 review).
   const tools = await queryApi({
-    metrics: ["tools.calls"],
+    metrics: ["tools.calls", "tools.error_rate"],
     groupBy: "tool",
     timeDimension: window,
   });
   const apiTools = new Map(
-    (tools.rows ?? []).map((row) => [`${row.ts}:${row.group}`, Number(row["tools.calls"])]),
+    (tools.rows ?? []).map((row) => [
+      `${row.ts}:${row.group}`,
+      { calls: Number(row["tools.calls"]), errorRate: row["tools.error_rate"] },
+    ]),
   );
-  const martTools = (
-    await psql(
-      "select day::text || ':' || tool_name || ':' || calls " +
-        `from analytics.mart_tool_stats where day between '${days[0]}'::date and '${days[6]}'::date`,
-    )
-  )
-    .split("\n")
-    .filter((line) => line.trim() !== "");
-  const toolMismatch = martTools.filter((line) => {
-    const [day, tool, calls] = line.split(":");
-    return apiTools.get(`${day}:${tool}`) !== Number(calls);
-  });
+  const martTools = await martRows(
+    "mart_tool_stats",
+    "select day::text || ':' || tool_name || ':' || calls || ':' || errors " +
+      `from analytics.mart_tool_stats ${window7}`,
+    `select count(*) from analytics.mart_tool_stats ${window7}`,
+  );
+
+  const toolMismatch = [];
+  let daysWithErrors = 0;
+  for (const line of martTools) {
+    const [day, tool, calls, errors] = line.split(":");
+    const api = apiTools.get(`${day}:${tool}`);
+    if (api === undefined) {
+      toolMismatch.push(`${day}:${tool}: absent from /query`);
+      continue;
+    }
+    if (Number(errors) > 0) daysWithErrors += 1;
+    if (api.calls !== Number(calls))
+      toolMismatch.push(`${day}:${tool}: calls mart ${calls} vs api ${api.calls}`);
+    // The catalog publishes the RATE, not the count, and errors/calls IS that
+    // rate: sum(case when is_error…)::float8 / count(*). Compared exactly, not
+    // within a tolerance — both sides are the correctly-rounded double of the
+    // same rational of two small integers, verified over all 96 rows of the
+    // window. `errors` was the last mart column with a counterpart that
+    // nothing compared: inverting it to count SUCCESSES left the whole gate
+    // green (M7 review round 5).
+    const martRate = Number(errors) / Number(calls);
+    if (martRate !== Number(api.errorRate))
+      toolMismatch.push(`${day}:${tool}: error_rate mart ${martRate} vs api ${api.errorRate}`);
+  }
+  // Positive precondition: if nothing in the window errored, every rate is 0
+  // on both sides and the comparison above proves nothing about `errors`.
   record(
-    `mart_tool_stats matches /query tools.calls (${martTools.length} rows)`,
+    "the window contains tool errors, so the error-rate comparison is not vacuous",
+    daysWithErrors > 0,
+    `${daysWithErrors} of ${martTools.length} tool-days have errors`,
+  );
+  record(
+    `mart_tool_stats matches /query tools.calls and tools.error_rate (${martTools.length} rows)`,
     martTools.length > 0 && toolMismatch.length === 0 && apiTools.size === martTools.length,
     toolMismatch.slice(0, 2).join(" | ") || `api ${apiTools.size} rows vs mart ${martTools.length}`,
   );

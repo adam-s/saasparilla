@@ -1,6 +1,12 @@
-M7 gate evidence — 2026-08-13 (rewritten at HEAD after FOUR review rounds)
+M7 gate evidence — 2026-08-13 (rewritten at HEAD after FIVE review rounds)
 
 Gate: "ELT acceptance block (mart tests run in either mode)"
+
+Rewritten, not edited. Evidence amended round by round accumulates the claims
+each round refuted — that is what blocked round 3, and round 5 found this
+file's replacement clause-3 claim false in turn. Every line below comes from a
+run at the tree these fixes produced. The only file changed after these runs
+is this one.
 
 ## what shipped
 
@@ -9,8 +15,8 @@ cluster in Docker; abctl IS helm-on-kind, wrapped). Postgres source →
 Postgres destination landing the app schema in `analytics.raw_*`, with
 **incremental + dedup** on business cursors (`sessions.ended_at`,
 `tool_calls.started_at`) and PK dedup on `id`. Created by
-`scripts/airbyte-setup.mjs` — find-or-create by name, paginated, idempotent
-— because a connection clicked together in a browser cannot be reviewed,
+`scripts/airbyte-setup.mjs` — find-or-create by name, paginated, idempotent —
+because a connection clicked together in a browser cannot be reviewed,
 diffed, or reproduced on a fresh install.
 
 T8.2 Dagster — `pipeline/`, a `create-dagster` project whose two
@@ -24,92 +30,147 @@ that nothing produces.
 
 T8.3 custom connector — `connectors/source-saasparilla`, a real
 `airbyte-cdk` source over our OWN `/query` API. No PAT, no third-party rate
-limit. `scripts/airbyte-register-connector.mjs` builds it, refuses to
-proceed if the image's `io.airbyte.version` label disagrees with its tag,
-imports it into the cluster's containerd (`kind` the CLI is not installed —
-abctl bundles the cluster, not the tool), registers a custom source
-definition through the CONFIG api, runs the connector's own check INSIDE the
-cluster, and syncs. Live result: `analytics.raw_daily_usage`, 26 rows over
-26 distinct days.
+limit. `scripts/airbyte-register-connector.mjs` builds it, refuses to proceed
+if the image's `io.airbyte.version` label disagrees with its tag, imports it
+into the cluster's containerd (`kind` the CLI is not installed — abctl
+bundles the cluster, not the tool), registers a custom source definition
+through the CONFIG api, runs the connector's own check INSIDE the cluster,
+and syncs. Live result: `analytics.raw_daily_usage`, 26 rows over 26 days.
 
 Migration 0005 declares the `analytics` SCHEMA and the two mart tables in
 version control. (The three `analytics.raw_*` tables are created by Airbyte
 at first sync — they are the tool's output, not our DDL.)
 
-## verifiers, all run at THIS commit
+## verifiers, all run at THIS tree
 
 - `pnpm check`: exit 0 — 229 api / 47 web / 121 core / 42 obs-admin, plus
   66 scrubber / 15 pipeline / 13 connector pytest, ruff (check + format) on
   all three Python projects, web & obs-admin builds, metric-id grep,
   scripts:syntax.
-- `node scripts/elt-acceptance.mjs --mode analytics`: 21/21, exit 0.
-- `node scripts/elt-acceptance.mjs --mode public`: 13/13, exit 0.
+- `node scripts/elt-acceptance.mjs --mode analytics`: 27/27, exit 0.
+- `node scripts/elt-acceptance.mjs --mode public`: 17/17, exit 0.
 - `node scripts/pipeline-drills.mjs` (M6 regression): 31/31, exit 0.
-- `pnpm obs:acceptance` (M5 regression): 6/6, exit 0 — api=up, scrubber=up.
+- `pnpm obs:acceptance` (M5 regression): 6/6, exit 0 — api=up, scrubber=up,
+  and ui-spec 48/48 with the obs stack down.
 
 ## the ELT acceptance block, clause by clause
 
 1. **"`analytics.raw_*` rows appear after one sync"** — the clause RUNS a
-   sync (it is a clause about a sync), then asserts two things, because
-   either alone is blind:
+   sync (it is a clause about a sync), then asserts four things, because each
+   is blind to what the others see:
+   * **the connection's MODE**, enumerated over every stream and read back
+     from the instance by `airbyte-setup.mjs` rather than echoed from its own
+     request body: `sessions:incremental_deduped_history@ended_at
+     tool_calls:incremental_deduped_history@started_at`, each with a cursor
+     and a primary key. A connection switched to full_refresh in the UI
+     passes every row-level check below — a full refresh also lands correct
+     rows — so the only thing that notices is asking what mode it is in.
    * **no gaps below the watermark** — every source row at or under the
-     copy's max cursor is present. This is the invariant a cursor-based
-     incremental sync actually guarantees; a bare row-count equality is
-     wrong because the app schema is LIVE (the 30 s ingest sweep adds rows
-     mid-run, and an early version reported a 37-row "deficit" that was this
-     session's own transcripts).
+     copy's max cursor is present (1914/1914 sessions, 68537/68537 tool
+     calls — the corpus is LIVE and grows every 30 s, so counts quoted here
+     are snapshots of the run that produced them, not constants). This is the
+     invariant a cursor-based incremental sync actually
+     guarantees; a bare row-count equality is wrong because the app schema is
+     LIVE (the 30 s ingest sweep adds rows mid-run, and an early version
+     reported a 37-row "deficit" that was this session's own transcripts).
    * **the copy is FRESH** — app-schema cursor minus warehouse cursor under
-     900 s, guarded by a check that the warehouse watermark exists at all
-     (an empty table would otherwise read as vacuously 0 s behind). Without
-     this, a sync stopped a week ago scored a full green: the gap check
-     cannot see above its own watermark.
-   Incremental proven separately: a second sync moved 2 rows, not 70,092,
-   with no duplicates.
+     900 s (measured 0 s), guarded by a check that the warehouse watermark
+     exists at all (an empty table would otherwise read as vacuously 0 s
+     behind). Without this, a sync stopped a week ago scored a full green:
+     the gap check cannot see above its own watermark.
+   * **it BEHAVES incrementally** — a SECOND sync runs immediately after the
+     first and must move a trickle, not the corpus: **2 rows moved against
+     70,451 in the warehouse**. Configured mode and observed behaviour are
+     different claims. This one was carried as prose from a manual run for
+     three rounds before round 5 pointed out that no check measured it.
 1b. **The custom connector's table** — `analytics.raw_daily_usage` exists and
-   holds exactly one row per day (26/26). Nothing asserted this until round
-   three; its rows were attested only by prose.
+   holds exactly one row per day (26 rows / 26 distinct days). Nothing
+   asserted this until round three; its rows were attested only by prose.
 2. **"a 7-partition mart backfill is idempotent"** — the busiest week is
-   chosen from the table the marts actually read, and clamped to end at
-   least two days before today (clause 1 permits the copy to lag, so a
-   window touching the present would flake against a live `/query`). All
-   counts, hashes and preconditions are scoped to THAT WINDOW, so rows from
-   an earlier run cannot satisfy them. Re-running all seven partitions
-   reproduces an identical md5 over every mart column; deleting one
-   partition CHANGES the hash (guard), and re-materializing restores it.
+   chosen from the table the marts actually read, and clamped to end at least
+   two days before today (clause 1 permits the copy to lag, so a window
+   touching the present would flake against a live `/query`). All counts,
+   hashes and preconditions are scoped to THAT WINDOW (123 mart rows over
+   2026-07-19 … 2026-07-25), so rows from an earlier run cannot satisfy them.
+   Re-running all seven partitions reproduces an identical md5 over every
+   mart column; deleting one partition CHANGES the hash (guard), and
+   re-materializing restores it.
 3. **"mart-backed numbers equal query-time numbers"** — against the RUNNING
-   API on real data, for EVERY mart column with a catalog counterpart:
-   sessions, input+output tokens, output tokens, cache-read tokens, cost,
-   and (via `mart_tool_stats`) tool calls. One project's series is compared
-   too, filtered by `project.id`. Only `duration_ms_sum` and
-   `duration_ms_p95` are mart-only — the catalog has nothing to compare them
-   to. Day SETS are
-   compared BOTH WAYS at both levels — iterating one side only is a subset
-   check that cannot see an absent partition. Two preconditions first:
-   * the API must report `annotations.timezone: UTC`. The mart's day is a
-     UTC calendar day; the API buckets in the server's timezone. The script
+   API on real data. WHICH columns are in scope is no longer a sentence
+   anyone maintains by hand: the script keeps COMPARED and MART_ONLY lists
+   and checks them against `information_schema`, so a mart column in neither
+   list fails the run (16 columns classified). Compared: sessions,
+   input+output tokens, output tokens, cache-read tokens, cost, tool calls,
+   and tool ERRORS (as errors ÷ calls, which is exactly what the catalog
+   publishes as `tools.error_rate`). Mart-only: `cache_creation_tokens`,
+   `duration_ms_sum`, `duration_ms_p95`. One project's series is compared
+   too, filtered by `project.id`. Day SETS are compared BOTH WAYS at both
+   levels — iterating one side only is a subset check that cannot see an
+   absent partition. Preconditions first:
+   * the API must report `annotations.timezone: UTC`. The mart's day is a UTC
+     calendar day; the API buckets in the server's timezone. The script
      refuses to compare otherwise and says to restart with TZ=UTC.
    * the per-project comparison filters by `project.id`, never the `group`
      label: `groupBy: project` labels rows with the leaf directory name and
      those collide (27 projects here are named "1" — DECISIONS M3).
+   * the window must CONTAIN tool errors (33 of 96 tool-days do), or every
+     error rate is 0 on both sides and the comparison proves nothing.
+   * every mart→text round-trip asserts its row COUNT against a `count(*)`.
+     These rows are built by `||`-concatenation and two mart columns are
+     nullable, so one null nulls the whole row, psql prints a blank line, and
+     the line filter drops it — a present partition then reports as "only in
+     /query", the signature of an un-materialized one.
 4. **"mart tests run in either mode"** — two ways. `pipeline/tests/
    test_marts.py` builds `analytics.raw_*` stand-ins and asserts the marts
    are byte-identical in both modes; and the acceptance runs whole in either
-   mode (13 public / 21 analytics — public skips the sync clauses by
-   design). The run also asserts WHICH mode it ran in: because the copy is
-   faithful, an analytics run whose env var failed to propagate would report
-   an identical green result while having read the app schema.
+   mode (17 public / 27 analytics — public skips the sync clauses by design).
+   The run also asserts WHICH mode it ran in: because the copy is faithful,
+   an analytics run whose env var failed to propagate would report an
+   identical green result while having read the app schema.
 
 ## seen red (a check counts only once it has failed)
+
+Every line below was produced by breaking the thing and watching the run
+fail, then restoring it. Where a red was STAGED rather than caused by real
+misconfiguration, it says so.
 
 - Mart idempotency: `replace_partition`'s DELETE removed → 5 of 15 pipeline
   tests fail.
 - Mart-vs-query equality: `sum(cache_read_tokens) + 1` → FAIL naming three
-  days with exact numbers (mart 1311062058 vs api 1311062057). An earlier
-  run of the same shape used `sum(output_tokens) - 1`.
+  days with exact numbers (mart 1311062058 vs api 1311062057). Round 5
+  reproduced this and each of the other four compared columns independently.
+- Tool errors: the mart's `count(*) filter (where is_error)` inverted to
+  count SUCCESSES → FAIL naming `2026-07-21:Agent: error_rate mart 1 vs api
+  0`. Before round 5 that inversion left `pnpm check`, the pipeline suite and
+  the entire acceptance green.
+- The same inversion at unit level: `test_marts.py` now seeds 1 error in 6
+  calls, not 3 in 6 → the aggregate assertion fails. A symmetric fixture
+  cannot tell an expression from its exact inverse.
+- Column classification: a real column added to the mart
+  (`alter table analytics.mart_daily_usage add column probe_unclassified`) →
+  FAIL "mart_daily_usage:probe_unclassified is in NEITHER list"; and a listed
+  column that no longer exists → FAIL "…duration_ms_p50 is listed but
+  absent". Both restored.
+- The null round-trip: the cost column's coalesce replaced by a NULL for one
+  day → FAIL "every mart daily row survived the text round-trip — 6 of 7",
+  where the only prior symptom was the misleading "only in /query:
+  2026-07-22".
+- Error-rate vacuity: the mart's errors emitted as 0 → FAIL "0 of 96
+  tool-days have errors".
 - Day-set equality: a partition deleted with materialize stubbed → FAIL
   naming 2026-07-22, where the old subset check said PASS.
-- Freshness: warehouse rows deleted with the sync stubbed → FAIL at 17,004 s
-  behind, while the gap check beside it still said PASS.
+- Sync mode (STAGED): `airbyte-setup.mjs` made to report
+  `full_refresh_overwrite` → FAIL "sessions is full_refresh_overwrite |
+  tool_calls is full_refresh_overwrite". The instance itself was not
+  reconfigured.
+- Incremental behaviour (STAGED): the second sync's reported `rowsSynced`
+  substituted with the corpus size → FAIL "70447 rows moved against 70449 in
+  the warehouse". A real full-refresh run was not staged.
+- Freshness: reproduced by review round 5 at the parent commit by ageing the
+  warehouse watermark five hours → FAIL "the sessions copy is fresh —
+  18000s behind (limit 900s)" while the gap check beside it still PASSed. An
+  earlier version of this file cited "17,004 s" from a run whose exact figure
+  round 5 could not attest; it is replaced rather than repeated.
 - The UTC window: reverted to the bare-date comparison → the three-timezone
   test fails (`session tz Asia/Tokyo changed the partition`).
 - The all-NULL coalesce: both coalesces removed → the partition aborts on a
@@ -119,12 +180,14 @@ at first sync — they are the tool's output, not our DDL.)
   kept a hardcoded dep through a green suite).
 - Project load: the `_configured` guard removed → loading without
   credentials fails.
-- Connector key: a 3-row day → the stream raises rather than emitting
-  records a dedup destination would collapse.
+- Connector key: a 3-row day → the stream raises rather than emitting records
+  a dedup destination would collapse.
 - Connector `check`: both failure paths (unreachable; a metric it reads no
   longer published).
+- Abandoned test databases: a database named for a dead pid is swept on the
+  next run; one named for a live pid is spared. Both observed.
 
-## four review rounds, all DO NOT FLIP
+## five review rounds, all DO NOT FLIP
 
 **Round 1** — the acceptance block was passing on less than it claimed.
 Clause 3 was a SUBSET check (a day missing from the mart was never visited —
@@ -136,15 +199,14 @@ blind above its own watermark. Two real defects too: the connector keyed on
 session timezone while its label was UTC (under `PGTZ=America/New_York`,
 5 rows leaked into a neighbouring partition whose DELETE never ran).
 
-**Round 2** — one of round 1's FIXES did not do what its comment,
-DECISIONS entry and this file all said. `sum(coalesce(i,0)) +
-sum(coalesce(o,0))` is identical to `sum(i) + sum(o)`; neither equals the
-catalog's `sum(i + o)`. The coalesce reconciles nothing with the API — it
-guards this mart's own `not null` columns against a warehouse copy Airbyte
-made nullable. Round 2 also found the Dagster layer had NO test at all (a
-broken decorator would leave `pnpm check` green), an image labelled 0.1.0
-while registered as 0.2.0, and a freshness check that read 0 s against an
-empty table.
+**Round 2** — one of round 1's FIXES did not do what its comment, DECISIONS
+entry and this file all said. `sum(coalesce(i,0)) + sum(coalesce(o,0))` is
+identical to `sum(i) + sum(o)`; neither equals the catalog's `sum(i + o)`.
+The coalesce reconciles nothing with the API — it guards this mart's own
+`not null` columns against a warehouse copy Airbyte made nullable. Round 2
+also found the Dagster layer had NO test at all (a broken decorator would
+leave `pnpm check` green), an image labelled 0.1.0 while registered as 0.2.0,
+and a freshness check that read 0 s against an empty table.
 
 **Round 3** — round 2's fix was ALSO wrong, in the same way. SQL `sum()`
 already ignores NULLs, so the new test seeded a MIXED group and exercised
@@ -153,43 +215,63 @@ actually guards is an ALL-NULL group, now seeded and pinned. Round 3 further
 found that the conditional-deps rationale was false in four places (a
 hardcoded dep does NOT break the load — Dagster resolves it to an external
 asset; verified), that its test could not observe the assets at all (deps
-freeze at import, so the check now runs in a subprocess), that the new
-register script had reintroduced the unpaginated find-or-create and would
-sync the OLD image after a version bump, and — the second blocker — that
-**this evidence file had not been refreshed at HEAD**, still carrying the
-refuted coalesce claim and stale counts. The build protocol names that
-exact failure; it is why this file is now rewritten from runs at this
-commit rather than edited in place.
+freeze at import, so the check now runs in a subprocess), that the register
+script had reintroduced the unpaginated find-or-create and would sync the OLD
+image after a version bump, and — the second blocker — that **this evidence
+file had not been refreshed at HEAD**.
 
-**Round 4** — confirmed round 3's central fix real (the all-NULL test fails
-for the right reason: the group reaches the INSERT and violates the not-null
-column), and found three more. The refuted deps rationale still lived in
-`pipeline/README.md`, which made round 3's own "corrected everywhere" claim
-false — round 2's shape a third time. The deps test enumerated ONE of two
-marts. And `marts.py` claimed the catalog "exposes only their sum" for
-tokens, excusing three columns from comparison that in fact have catalog
-counterparts; clause 3 now compares them. Also: the test database used a
-fixed name and dropped it `with (force)`, so two concurrent runs terminated
-each other (reproduced: 23 errors) — it is per-process now.
+**Round 4** — confirmed round 3's central fix real, and found three more. The
+refuted deps rationale still lived in `pipeline/README.md`, which made round
+3's own "corrected everywhere" claim false. The deps test enumerated ONE of
+two marts. And `marts.py` claimed the catalog "exposes only their sum" for
+tokens, excusing three columns from comparison that in fact have counterparts.
+Also: the test database used a fixed name and dropped it `with (force)`, so
+two concurrent runs terminated each other — per-process now.
 
-Also fixed from round 3: clause 2's precondition and hash are window-scoped;
-`analytics.raw_daily_usage` is asserted rather than described; a dangling
-"see gates/M7.txt" pointer in the connector tests became a real reference;
-and the drills' failure classifier learned `ECONNRESET` (it had failed a
-drill for wreckage it caused itself).
+**Round 5** — round 4's REPLACEMENT completeness claim was false in the same
+spot: `mart_tool_stats.errors` does have a counterpart (`tools.error_rate` is
+errors ÷ calls) and nothing compared it, while `cache_creation_tokens` was
+mart-only and unlisted — the stated partition missed two of ten columns in
+both directions. Inverting the mart's `errors` expression left the whole gate
+green. The fix is structural rather than another sentence: COMPARED and
+MART_ONLY are now checked against `information_schema`, and prose in
+`marts.py` no longer names the set. Round 5 also found that clause 3's row
+building could not represent a NULL-cost day (a correct partition would
+report as absent), that the tool fixture's 3-of-6 errors were symmetric and
+so could not detect an inverted expression, that per-process test databases
+had lost the old self-healing, and that three evidence claims here were
+overstated — all four corrected above.
+
+Every round's blocker lived in a FIX or a CLAIM, not in original code. The
+standing lesson, five for five: the fix is where the next defect hides, and a
+completeness claim maintained by hand in prose is the shape that keeps
+failing. Where one is load-bearing it is now computed, not written down.
 
 ## what is deliberately not built
 
 The GitHub-source half of T8.3 (DECISIONS 2026-08-13): a stub serving canned
 GitHub REST fixtures would exercise the same CDK machinery to tell a product
-story rather than teach a mechanism. The connector-authoring lesson — the
-one Span hires for — is covered by source-saasparilla.
+story rather than teach a mechanism. The connector-authoring lesson — the one
+Span hires for — is covered by source-saasparilla.
+
+IMPLEMENTATION §T8.2's "the API's heavy rollups may read the marts when
+present" is deliberately deferred (DECISIONS 2026-08-13): nothing reads the
+marts today, so the AC's last clause is logged as unmet rather than treated
+as met.
 
 One local-instance wart, recorded rather than hidden: an orphaned custom
-source definition (`saasparilla /query`, tag 0.1.0) remains registered with
-no source and no connection. Airbyte OSS answered 403 to delete and 500 to
+source definition (`saasparilla /query`, tag 0.1.0) remains registered with no
+source and no connection. Airbyte OSS answered 403 to delete and 500 to
 update.
 
 06-verification.md §ELT says "on fixtures"; these runs compare against the
 maintainer's real ingested data, which is a stronger test of the same
 property. Said plainly rather than glossed.
+
+One environment observation from round 5, unattributed and left open: an API
+process up ~2.5 h served `/metrics` in ~15 s, pegged at 100 % CPU inside
+librdkafka admin calls (`AdminClientDescribeTopics::Execute`). Restarting
+fixed it, and a full drills run against a fresh API did not reproduce it.
+`apps/api/src/pipeline/kafka.admin.ts` caches the connected admin forever with
+no reconnect, which is a plausible mechanism. That is M6 territory, not this
+gate's, but the obs 6/6 above came from an API up ~1 h, not a fresh one.

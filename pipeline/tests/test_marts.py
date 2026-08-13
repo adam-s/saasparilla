@@ -64,7 +64,13 @@ def seed(
                         "Bash",
                         start + timedelta(minutes=call),
                         100 * (call + 1),
-                        call == 1,
+                        # ASYMMETRIC on purpose — 1 error in 6, not 3 in 6.
+                        # With half the calls erroring, `count(*) filter (where
+                        # is_error)` and its exact inverse produce the same
+                        # number, and the assertion below cannot tell them
+                        # apart: inverting the mart's expression left this
+                        # suite green (M7 review round 5).
+                        index == 0 and call == 1,
                     ),
                 )
 
@@ -107,7 +113,7 @@ def test_a_partition_materializes_the_expected_aggregates(conn: psycopg.Connecti
     tools = rows(conn, "analytics.mart_tool_stats")
     assert len(tools) == 1
     _, tool_name, calls, errors, duration_sum, p95 = tools[0]
-    assert (tool_name, calls, errors, duration_sum) == ("Bash", 6, 3, 900)
+    assert (tool_name, calls, errors, duration_sum) == ("Bash", 6, 1, 900)
     assert p95 == 200
 
 

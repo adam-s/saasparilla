@@ -8,16 +8,17 @@ Two rules the whole design serves:
   double-run silently double the numbers — the failure that cannot be
   detected from the mart alone.
 * **The mart must agree with the query API where they overlap.** The token,
-  cost, session-count and tool-call aggregates are the same expressions
+  cost, session-count and tool aggregates are the same expressions
   `apps/api/src/query/metrics.catalog.ts` uses, and
-  `scripts/elt-acceptance.mjs` asserts that equality against a live /query
-  for every column that HAS a counterpart: sessions, input+output tokens,
-  output tokens, cache-read tokens, cost, and tool calls.
-  Two columns are mart-only because the catalog has nothing to compare them
-  to: `duration_ms_sum` and `duration_ms_p95`. (An earlier version of this
-  docstring also claimed the token SPLIT was mart-only — false: the catalog
-  publishes `tokens.output` and `tokens.cache_read` as their own metrics.
-  M7 review round 4.)
+  `scripts/elt-acceptance.mjs` asserts that equality against a live /query.
+  WHICH columns those are is deliberately NOT stated here: the script keeps
+  two lists (COMPARED / MART_ONLY) and checks them against
+  `information_schema`, so a mart column that is in neither fails the run.
+  Two docstrings in a row got the list wrong in this spot — round 4 claimed
+  the token split was mart-only (the catalog publishes `tokens.output` and
+  `tokens.cache_read`), and its replacement claimed `errors` was compared
+  when nothing compared it (`tools.error_rate` is `errors/calls`). A
+  hand-maintained list in prose is the wrong shape for a completeness claim.
   A mart that drifts from the query path is worse than no mart: the
   dashboard would show two different truths depending on which one answered.
 

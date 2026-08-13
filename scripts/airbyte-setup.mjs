@@ -178,11 +178,23 @@ const connection = await findOrCreate("connections", CONNECTION_NAME, () => ({
   configurations: { streams: STREAMS },
 }));
 
+// Read the connection BACK rather than reporting what we asked for: on a
+// reused connection the local STREAMS constant is what this script wanted,
+// not what the instance is configured with, and the acceptance asserts the
+// sync mode from this. A connection someone re-pointed at full_refresh in the
+// UI must be visible here, not papered over by our own request body.
+const live = await api(`/connections/${connection.connectionId}`);
 const summary = {
   workspaceId,
   sourceId: source.sourceId,
   destinationId: destination.destinationId,
   connectionId: connection.connectionId,
+  streams: (live.configurations?.streams ?? []).map((stream) => ({
+    name: stream.name,
+    syncMode: stream.syncMode,
+    cursorField: stream.cursorField,
+    primaryKey: stream.primaryKey,
+  })),
   reused: {
     source: source.reused,
     destination: destination.reused,
