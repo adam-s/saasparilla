@@ -40,9 +40,14 @@ precedence, log it under `## Conflicts` in DECISIONS.md, and continue.
 
 ## Authorized without asking
 
-- Local git: initialize on `main`, commit at every milestone (conventional
-  messages + the AGENTS.md co-author line). **Never push, never add a
-  remote** — the repo stays local until the maintainer wires one.
+- Git: commit at every milestone (conventional messages + the AGENTS.md
+  co-author line). **Push and PR to the private origin are allowed**
+  (maintainer, 2026-08-13 — the amendment that retired "never push, never
+  add a remote"). `main` is branch-protected: PR required, `ci` required,
+  no bypass for anyone, so a direct push is refused by the SERVER and not
+  by good intentions. Work on a branch, open a PR, let CI decide.
+  `pnpm privacy:history` before a branch's first push — a push uploads
+  every reachable object, and deleting a file later does not unsend it.
 - Installing npm deps after the AGENTS.md LTS check
   (`npm view <pkg> dist-tags`); Python deps via `uv` the same way (check
   PyPI latest stable).
@@ -72,7 +77,10 @@ precedence, log it under `## Conflicts` in DECISIONS.md, and continue.
 
 - Committing anything derived from real transcripts: no fixture captured
   from `~/.claude`, no real project names, no session titles in tests. The
-  privacy grep in [06-verification.md](06-verification.md) is the tripwire.
+  tripwire 06-verification.md asks for now exists: `scripts/privacy-grep.mjs`,
+  inside `pnpm check`. It enumerates the real names from `~/.claude/projects`
+  and `~/Projects` rather than from a hand list, and `--history` scans every
+  blob in every commit — the pre-push check.
 - **Running `install-hooks.ts --write` — ever.** The builder IS a Claude
   Code session governed by `~/.claude/settings.json`; installing an HTTP
   hook mid-build makes every subsequent build action fire it at an API
@@ -80,8 +88,12 @@ precedence, log it under `## Conflicts` in DECISIONS.md, and continue.
   against a **temp copy** of settings.json; live installation is a
   maintainer step (listed under Awaiting maintainer). `/hooks` behavior is
   verified with simulated hook-payload POSTs from fixtures.
-- Pushing to any remote; creating GitHub/AWS resources; publishing
-  packages.
+- Force-push, `--mirror`, `--delete`, and history rewrites; deleting the
+  repository; publishing packages; creating AWS resources. (One scrub with
+  `git filter-branch` was authorized on 2026-08-13 to remove a real project
+  name from an unpushed blob before the first push; the denial was restored
+  in the next commit. That is the shape of an exception: named, dated,
+  reverted.) Pushing itself is no longer forbidden — see Authorized.
 - Calling paid APIs. The M8 live smoke uses the **claude-cli provider**
   (`claude -p` — plan-billed, no API key, no marginal cost), capped at ≤10
   live calls, only after the mocked suite is green. The `anthropic-api`
@@ -111,10 +123,14 @@ code-migration-kit repo, and the Claude Code docs. The load-bearing rules:
      verifier's output artifact exists on disk. *Done is a file, not a
      claim.* It is unacceptable to remove, weaken, or edit gates or tests
      to make this file greener — fix the code or log Blocked.
-  2. **`.claude/settings.json`** — deny-by-config guardrails: deny
-     `git push`, `git reset/checkout/clean/rebase` variants, writes
-     outside the repo; allow the read-only evidence commands. Guardrails
-     against accident, not a security boundary.
+  2. **`.claude/settings.json`** — deny-by-config guardrails: deny the
+     IRREVERSIBLE (force-push, `--mirror`, `--delete`, history rewrites,
+     repo deletion, `git reset/checkout/clean` variants) and writes outside
+     the repo; allow push, PR and the read-only evidence commands
+     (amended 2026-08-13). Guardrails against accident, not a security
+     boundary — and deliberately NOT the enforcement for "no direct push to
+     `main`", because a prefix pattern cannot express a branch. That one is
+     server-side branch protection, which holds whatever runs git.
   3. **`.claude/rules/build-protocol.md`** (≤100 lines — AGENTS.md cap
      applies) — the standing protocol distilled: current milestone
      pointer, gate ledger rule, decision protocol, scratch-file rule.
@@ -189,7 +205,8 @@ the buildable set:
   (build it); swapping the stub for api.github.com needs a real PAT.
 - **Phase 10 T10.4, the EC2 leg**: write the bootstrap script + docs
   (t4g.small, k3s install, `flux bootstrap github` for `clusters/aws/`),
-  do not run it. Needs: repo remote + PAT + AWS account.
+  do not run it. Needs: AWS account. (The repo remote exists as of
+  2026-08-13: `adam-s/saasparilla`, private.)
 - **Phase 11 AWS legs**: OIDC role docs + workflows with `if:` guards on
   secrets presence. Needs: AWS account.
 - **Live hook installation**: after the maintainer reviews the finished

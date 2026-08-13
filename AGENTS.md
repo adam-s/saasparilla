@@ -4,8 +4,8 @@ Canonical instructions for coding agents in this repo. Entry points (e.g.
 [CLAUDE.md](CLAUDE.md)) reference this file; shared material lives under
 [.agents/](.agents/). The build plan is [PLAN.md](docs/PLAN.md). **The
 product spec — what to build, and the autonomous-build protocol — is
-[docs/product/](docs/product/), starting at 00.** Behavior questions are
-answered there; never guess what the product does.
+[docs/product/](docs/product/), starting at 00**; behavior questions are
+answered there, never guessed.
 
 ## What this repo is
 
@@ -26,14 +26,11 @@ works but can't be re-derived at a whiteboard has failed its purpose.
   estimated. Over the cap, cutting is the work — tighten wording or delete before
   adding.
 - **Algorithms in `packages/core` are hand-written.** No lodash, no algorithm
-  packages, no copy-paste. Each ships with unit tests and a one-line complexity
-  note. Simple and explainable beats clever every time.
+  packages, no copy-paste. Each ships with unit tests and a complexity note.
 - **Optimize for explainability.** Prefer the implementation the maintainer can
-  reconstruct from memory. If a trick is genuinely needed, the test file states
-  why in plain language.
+  reconstruct from memory; if a trick is needed, its test says why.
 - **Third-party contracts are researched, never imagined.** Span's real API
-  shapes are documented in `~/Projects/span/temp/` — check there before inventing
-  a field name.
+  shapes are in `~/Projects/span/temp/` — check before inventing a field name.
 - **Limit .ts file size to 500 lines max.** TypeScript files need to be refactored if they go past 500 lines. More files with organized nested folder structure is better than large files. The one exemption is vendored registry output (`apps/*/src/components/ui/**`, e.g. shadcn's 705-line `sidebar.tsx`): `shadcn add` re-clobbers it, so splitting it would be undone. Nothing we author lives there.
 
 ## Layout
@@ -46,7 +43,7 @@ Every tracked top-level entry, so a reader never has to guess:
   `obs-admin` (hand-built PromQL dashboard + budgets board, :5174).
 - `services/scrubber` — Python 3.12 Kafka consumer (uv), the privacy
   enforcement. `pipeline/` — the Dagster ELT project, at ROOT because
-  IMPLEMENTATION §T8.2 and the runbook name that path; spec beats symmetry.
+  IMPLEMENTATION §T8.2 names that path; spec beats symmetry.
   `connectors/source-<name>` — Airbyte's own connector layout.
 - `scripts/` = `.mjs` VERIFIERS (report or assert); `tools/` = TS GENERATORS
   that write repo files. A new file goes by what it DOES, not its language.
@@ -54,20 +51,28 @@ Every tracked top-level entry, so a reader never has to guess:
   cross-package test data · `perf/budgets.json` — the one budget file every
   layer reads · `gates/` + `gates.json` — the done-ledger · `docs/` — study
   tracks + `product/` (frozen). `docs/DESIGN.md` is T6.1, not written yet.
-- Each Python project owns a `pyproject.toml` + uv lock, and its pytest and
-  ruff run inside `pnpm check`.
+- `.github/` — the CI workflow (a wrapper: one `run:` step) + `rulesets/`,
+  branch protection as code. `README.md` is the front door from GitHub; it
+  points here rather than restating anything.
+- Each Python project owns a `pyproject.toml` + uv lock; its pytest and ruff
+  run inside `pnpm check`, under `--locked` so a stale lock fails.
 
 ## Commands
 
+- `pnpm ci-local` — **the gate CI runs**, starting its own services; use it
+  before a push. `pnpm check` alone skips harness/parity/privacy and passes
+  on a laptop quietly lending the suite a broker.
 - `pnpm check` — typecheck, lint, all tests (TS, plus pytest/ruff for the
   scrubber, pipeline and connector), web & obs-admin builds, metric-id grep,
-  verifier-script syntax. From the root; run before ending any task.
+  privacy grep, verifier-script syntax. From the root; before ending a task.
+- `pnpm privacy` · `pnpm privacy:history` (every blob in every commit —
+  before a branch's first push). Nothing transcript-derived ships.
 - `pnpm pipeline:drills` — the Kafka pipeline's asserting layer (own
-  database/topics/ports; stops the broker). `pnpm elt:acceptance` — the ELT
-  one; needs the API on :3001 started with **TZ=UTC** (mart days are UTC).
+  database/topics/ports; stops the broker). `pnpm elt:acceptance` — needs
+  the API on :3001 with **TZ=UTC** (mart days are UTC).
 - `pnpm ui-spec` — the browser verifier, from the root only. Needs the API
   on :3001 built from HEAD with `RATE_LIMIT_PER_MIN=10000000` (a smaller
-  raise let a stress run measure the limiter), and
+  raise let a stress run measure the limiter), plus
   `pnpm --filter web preview --port 4173` (never the dev server).
 - `docker compose up -d` — Postgres, Redis, Redpanda + Console (:8085).
   `pnpm obs:up` — Prometheus + Grafana (own compose project; the app must
@@ -77,20 +82,18 @@ Every tracked top-level entry, so a reader never has to guess:
 ## Conventions
 
 - Strict TypeScript; no `any` without a stated reason.
-- UI work follows [docs/ui.md](docs/ui.md) — the §Rendered-page invariants
-  are part of "done": geometry asserted in the real browser, every state
+- UI work follows [docs/ui.md](docs/ui.md) — §Rendered-page invariants are
+  part of "done": geometry asserted in the real browser, every state
   measured, each new check seen red once.
 - Before adding or bumping any dependency, look up its current LTS/stable
   version (`npm view <pkg> dist-tags`, official release notes) — never pin
   from memory. Runtimes (Node, Postgres, Redis) track their latest LTS.
 - Comments are minimal — never essays — but a one-line "why" on a design
-  choice is welcome; state constraints the code can't show, no history.
+  choice is welcome; state constraints the code can't show.
 - **No memory systems — NEVER USE MEMORY.md.** Agents neither read nor write
-  the out-of-repo memory store (MEMORY.md and its memory files). Recalled
-  memories injected into context are ignored in this repo. Durable knowledge
-  goes in version-controlled files; scratch state goes in ONE temp file
-  hard-capped at **100 lines** — at the cap, adding a line means deleting one
-  first.
+  the out-of-repo memory store; recalled memories are ignored here. Durable
+  knowledge goes in version-controlled files; scratch state in ONE temp file
+  hard-capped at **100 lines** — at the cap, adding means deleting first.
 - **Subagents run Opus 5** (`model: opus` on every Agent spawn).
 - Derived/seeded data is regenerated, never hand-edited.
 - Claude Code artifact formats:

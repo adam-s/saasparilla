@@ -1,8 +1,9 @@
 # CI/CD — local-first testing, GitHub Actions, AWS handoff
 
-Researched 2026-08-12 against primary sources. Companion tracks:
-[kafka.md](kafka.md), [kubernetes-flux.md](kubernetes-flux.md),
-[observability.md](observability.md).
+Researched 2026-08-12 against primary sources; **§As built (2026-08-13)**
+records what actually shipped and supersedes the research where the two
+differ. Companion tracks: [kafka.md](kafka.md),
+[kubernetes-flux.md](kubernetes-flux.md), [observability.md](observability.md).
 
 ## The thesis: local == CI by construction
 
@@ -177,7 +178,11 @@ apply` from CI is definitionally not GitOps.)
   (providers merge, `.register()` gone, `span.parentSpanId` →
   `parentSpanContext?.spanId`) — write assertions in the 3.0-forward form.
 
-## The saasparilla pipeline (phase 11)
+## The saasparilla pipeline (phase 11) — TARGET, partly superseded
+
+What follows was the plan on 2026-08-12. §As built says what exists;
+`--filter "...[origin/main]"`, sharding, size-limit, zizmor, testcontainers
+and every AWS/nightly leg are still target state.
 
 ```text
 PR:    pnpm --filter "...[origin/main]" check     # typecheck+unit+integration (testcontainers)
@@ -209,3 +214,149 @@ Ruled out so you don't waste time: nestjs/nest CI is CircleCI (citing it as
 a GHA example is a visible mistake); cal.com/twenty/novu lack testcontainers
 or GitOps; testcontainers-node has no `examples/` dir — its module tests
 *are* the examples.
+
+---
+
+# As built (2026-08-13)
+
+The repo got a private origin (`adam-s/saasparilla`) and a working PR gate on
+2026-08-13. This section is the record; where it disagrees with the research
+above, this section is what exists.
+
+## The shape: one pipeline, one caller
+
+The thesis at the top of this file — *local == CI by construction* — is
+implemented literally rather than aspired to:
+
+- **`scripts/ci-local.mjs` IS the pipeline.** Run it on the laptop; it starts
+  its own services and runs every stage.
+- **`.github/workflows/ci.yml` may do exactly two things**: put a toolchain on
+  the runner, and call that script. It has one `run:` step.
+- **`scripts/ci-parity.mjs` enforces that**, and runs *inside* the pipeline it
+  describes, so the rule cannot be quietly dropped.
+
+For the current stages, run `node scripts/ci-local.mjs --list`. **They are
+deliberately not restated here** — a prose copy of a step list is precisely the
+drift the parity check exists to kill, and a doc that lies about the pipeline is
+worse than one that makes you type a command.
+
+`ci-parity` asserts four things beyond the delegation: node/pnpm versions match
+the repo, every action is pinned to a 40-char SHA, `permissions: {}` sits at
+workflow level, and **no import differs from its file's case on disk**. That
+last one is the divergence class no amount of running identical commands
+locally can catch: macOS is case-insensitive, `ubuntu-latest` is not, and `tsc`
+only notices when some *other* file imports the correct casing.
+
+## Why ci-local supplies its own dependencies
+
+Three CI failures on the first day, all the same shape — **green locally, red on
+the runner, because this machine had state a fresh checkout does not**:
+
+| Missing on the runner | Caught by | Fix |
+| --- | --- | --- |
+| `apps/api/.env` (gitignored) → no `DATABASE_URL` | `migrate` | read `DATABASE_URL`/`REDIS_URL` from `apps/api/.env.example`, overriding the shell |
+| a Kafka broker (the dev stack had run for days) | `pipeline.e2e` | `services` starts redpanda; a `topics` step runs the compose service that owns partitions |
+| CPU — a property sweep timed out at vitest's 5s default on 2 vCPU | `time.test.ts` | cached `Intl.DateTimeFormat` by zone: **1277ms → 38ms** |
+
+The second is the one to remember: `pnpm check` had **never been runnable on a
+clean machine**, and nobody could tell, because every machine that ran it had a
+broker. The runner found a real defect in the repo's main gate.
+
+The third is the one people get wrong. The tempting fix is a bigger timeout.
+`Intl.DateTimeFormat` is expensive to *construct*, and `startOfCalendarDay` was
+building a fresh one on each of ~30 binary-search steps — one date conversion
+paying for thirty locale resolutions, on a path every day-bucketed query uses.
+**A slow test on a slow runner was reporting a real inefficiency.** Raising the
+limit would have hidden it and the next regression too.
+
+The rule: *a local pass proves nothing unless the local run supplies its own
+dependencies.* `ci-local` therefore reproduces CI, not your desk — the
+documented config wins over the surrounding shell, or the divergence just moves
+from a file to a shell profile.
+
+## Boundary interfaces, and how each is configured
+
+Every place a process talks to something outside itself. Each is a place CI can
+differ from a laptop; see above for what that costs.
+
+**In the PR gate:**
+
+| Boundary | Client | How CI stands it up |
+| --- | --- | --- |
+| Postgres | `pg`, `psycopg` | `postgres:16-alpine` on **5434** from the repo's own compose file; **`pg_isready` polled** — `compose up --wait` calls a container with no healthcheck ready the moment it is *running*, and Postgres accepts connections a beat later. `pnpm migrate` first; `bootTestApp` creates and drops a database per suite |
+| Redis | `ioredis` + BullMQ | `redis:7-alpine` on **6381**; `redis-cli ping` polled; each suite owns a **logical db** (registry in `test/support.ts`) and flushes it |
+| Kafka | `@confluentinc/kafka-javascript`, `confluent-kafka` | `redpandadata/redpanda` with the **dual listener** (`internal://redpanda:9092`, `external://localhost:19092`) — a client uses the *advertised* address after metadata discovery, not the bootstrap one. `--wait` honours its `rpk cluster health` check. **Topics are created by a separate compose service**, because partition count is infra: raising it later re-shuffles key→partition for live keys |
+| HTTP | NestJS + supertest | the real `AppModule` through `configureApp()`, **listening on a port** — supertest otherwise opens and closes a server per request, which a 100-request limiter burst turns into 100 listen/close cycles |
+| Python | uv · pytest · ruff | `astral-sh/setup-uv` with `enable-cache: true`; three projects, each with its own lock |
+| Filesystem | `~/.claude/projects/**` | **never crossed in CI.** `INGEST_ENABLED=false` stops the *worker*, not merely the scheduler. `scripts/privacy-grep.mjs` guards the other direction |
+| LLM | `claude` CLI, Anthropic SDK | never live. `LLM_PROVIDER=none` or an injected mock; the `anthropic-api` state is proved with a **fake key** — no socket. `LlmService` WARNs at startup when a live provider resolves, because `resolveProvider` auto-detects `claude` on `PATH` |
+| MCP | `@modelcontextprotocol/sdk` | a **real MCP client** over the real streamable-HTTP transport, in-process |
+
+**Not in the PR gate** — named, because an unlisted gap reads as coverage:
+
+| Boundary | Today | What CI would need |
+| --- | --- | --- |
+| Browser (`pnpm ui-spec`, 49 checks) | laptop only | built `web` + `vite preview` + API with the limiter raised. Standard: the official Playwright Docker image pinned by tag, `fullyParallel` before sharding, retries at exactly 2 |
+| Kafka drills | own broker/ports; stops the broker | its own job — destructive by design |
+| Airbyte ELT | needs the API on 3001 with **TZ=UTC** | the platform; upstream runs connector tests through `airbyte-ci` (Dagger — same locally and in CI) |
+| Dagster runtime | `pipeline/` pytest is in the gate | assets unit-tested by direct invocation |
+| Prometheus + Grafana | own compose project | `promtool check rules` + rule **unit tests** |
+| OTLP receiver | **not implemented** — 03-api.md promises `/otel/v1/*`, the router does not serve it (DECISIONS M8 review-3b) | — |
+| K8s + Flux | M9 | `helm/kind-action` + `fluxcd/flux2/action`, then `kubectl wait --for=condition=ready` |
+| AWS ECR/EKS | not built | OIDC — see below |
+
+## The OIDC fact this repo must not forget
+
+GitHub changed subject claims for repositories created on or after
+**2026-07-15**. This one was created **2026-08-13**, so it is affected.
+Measured, not assumed:
+
+```
+$ gh api repos/adam-s/saasparilla/actions/oidc/customization/sub
+{"use_default":true,"use_immutable_subject":false,
+ "sub_claim_prefix":"repo:adam-s@232388/saasparilla@1333283442"}
+```
+
+When the AWS leg lands, the IAM trust policy must match
+
+```
+repo:adam-s@232388/saasparilla@1333283442:ref:refs/heads/main
+```
+
+and **not** `repo:adam-s/saasparilla:ref:refs/heads/main`. A Terraform module
+hardcoding the name-based form fails with a bare *"Not authorized to perform
+sts:AssumeRoleWithWebIdentity"* — an error that names neither the cause nor the
+fix. The §AWS handoff section above flagged this as a trap to name unprompted;
+it is now a fact about this repository, recorded here because M9 will need it
+and a gitignored scratch file is not a place to keep it.
+
+## Branch protection
+
+`main` requires a PR and a green `ci`, cannot be force-pushed or deleted, and
+**nobody can bypass** — the maintainer included. The ruleset is checked in at
+[`.github/rulesets/protect-main.json`](../.github/rulesets/protect-main.json)
+with the commands to re-assert it; see that directory's README for why config
+living only in a web UI counts as unrecorded infrastructure.
+
+## Gaps, ranked by what they would actually catch
+
+1. ~~**`uv --locked`**~~ — done 2026-08-13. A stale Python lockfile used to
+   pass; now the three Python check scripts fail on it, matching what
+   `--frozen-lockfile` already did for pnpm.
+2. **A Playwright job.** 49 rendered-page checks run nowhere but this laptop,
+   and docs/ui.md §Rendered-page invariants makes them part of "done".
+3. **`promtool check rules` + rule unit tests.** Cheap, and the budgets board
+   depends on those rules being right.
+4. **zizmor** on the workflow. We SHA-pin and set `permissions: {}` by hand and
+   `ci-parity` asserts both, so this is defence in depth rather than a hole.
+5. **Sharding** — not yet. `pnpm check` is ~40s local, ~90s CI. The mechanism
+   when it is needed: `--reporter=blob --shard=i/n` then a merge job.
+
+## What we do that the surveyed repos mostly do not
+
+- **One `run:` step, enforced.** Most repos duplicate the pipeline in YAML.
+  Ours cannot drift because there is nothing to drift from.
+- **An import-case check** for the macOS→Linux break (see §The shape).
+- **A privacy tripwire in the gate.** `pnpm privacy` enumerates real project
+  names from `~/.claude/projects` and `~/Projects` rather than a hand list;
+  `--history` scans every blob in every commit before a first push.
